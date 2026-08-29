@@ -1,0 +1,34 @@
+meta {
+  name: MCP tool inventory
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/tools
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("every MCP server is loaded and its tools bound", function() {
+    const bound = res.getBody().filter(t => t.bound).map(t => t.name).sort();
+    expect(bound).to.eql([
+      "find_stays",
+      "geocode_place",
+      "road_route",
+      "search-flight",
+      "seasonal_weather",
+      "weather_forecast"
+    ]);
+  });
+
+  test("feedback-to-devs is never bound", function() {
+    const feedback = res.getBody().find(t => t.name === "feedback-to-devs");
+    expect(feedback.bound).to.equal(false);
+  });
+}

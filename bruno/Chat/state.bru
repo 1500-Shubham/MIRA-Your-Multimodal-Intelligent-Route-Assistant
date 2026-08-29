@@ -1,7 +1,7 @@
 meta {
-  name: Thread state from the checkpointer
+  name: 03 Thread state from the checkpointer
   type: http
-  seq: 1
+  seq: 3
 }
 
 get {
@@ -15,8 +15,8 @@ assert {
 }
 
 tests {
-  test("replays the whole conversation from the database", function() {
+  test("the tool round trip is persisted", function() {
     const roles = res.getBody().messages.map(m => m.role);
-    expect(roles).to.eql(["human", "ai", "human", "ai"]);
+    expect(roles).to.eql(["human", "ai", "tool", "ai", "human", "ai"]);
   });
 }

@@ -1,5 +1,5 @@
 meta {
-  name: 01 Start thread
+  name: 01 Flight search via MCP
   type: http
   seq: 1
 }
@@ -12,21 +12,27 @@ post {
 
 body:json {
   {
-    "message": "My name is Shubham and I want to visit Manali.",
+    "message": "Flights from Bangalore to Srinagar on 25 September 2026 for 2 adults in INR. Give me the 3 cheapest with airline, price, duration and stops.",
     "thread_id": "{{threadId}}"
   }
 }
 
-vars:pre-request {
-  threadId: 1
-  baseUrl: http://localhost:3000
+script:pre-request {
+  bru.setVar("threadId", "bruno-" + Date.now());
 }
 
 assert {
   res.status: eq 200
-  res.body.turns: eq 2
 }
 
-script:pre-request {
-  bru.setVar("threadId", "bruno-" + Date.now());
+tests {
+  test("the model reached for the MCP flight tool", function() {
+    const calls = res.getBody().tool_calls;
+    expect(calls).to.have.lengthOf(1);
+    expect(calls[0].name).to.equal("search-flight");
+  });
+
+  test("the answer came back non-empty", function() {
+    expect(res.getBody().reply.length).to.be.above(50);
+  });
 }

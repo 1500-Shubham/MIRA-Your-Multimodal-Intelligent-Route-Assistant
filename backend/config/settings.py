@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     mira_reload: bool
     mira_log_level: str
     mira_checkpoint_db: Path
+    mira_flights_mcp_url: str
 
     # reported on /health - LangSmith itself reads os.environ, not these
     langsmith_tracing: bool

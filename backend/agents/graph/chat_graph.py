@@ -1,27 +1,33 @@
-# Basic chat graph - llm, checkpointer and graph for this agent live together here.
-import sqlite3
-
+# Chat graph - Gemini with MCP travel tools, looping until it has an answer.
+from langchain_core.messages import SystemMessage
 from langchain_google_genai import ChatGoogleGenerativeAI
-from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import START, StateGraph
+from langgraph.prebuilt import ToolNode, tools_condition
 
 from agents.graph.state import ChatState
+from agents.prompts import CHAT_SYSTEM_PROMPT
+from agents.tools.mcp_client import get_mcp_tools
 from config.settings import settings
 
 llm = ChatGoogleGenerativeAI(model=settings.mira_chat_model, temperature=0.3)
 
-settings.mira_checkpoint_db.parent.mkdir(parents=True, exist_ok=True)
-conn = sqlite3.connect(settings.mira_checkpoint_db, check_same_thread=False)
-checkpointer = SqliteSaver(conn=conn)
 
+async def build_chat_graph(checkpointer):
+    tools = await get_mcp_tools()
+    llm_with_tools = llm.bind_tools(tools)
 
-def chat_node(state: ChatState) -> dict:
-    return {"messages": [llm.invoke(state["messages"])]}
+    # prepended per call rather than stored in state, so history stays clean and the prompt can change
+    async def chat_node(state: ChatState) -> dict:
+        messages = [SystemMessage(content=CHAT_SYSTEM_PROMPT), *state["messages"]]
+        return {"messages": [await llm_with_tools.ainvoke(messages)]}
 
+    builder = StateGraph(ChatState)
+    builder.add_node("chat_node", chat_node)
+    builder.add_node("tools", ToolNode(tools))
+    builder.add_edge(START, "chat_node")
 
-builder = StateGraph(ChatState)
-builder.add_node("chat_node", chat_node)
-builder.add_edge(START, "chat_node")
-builder.add_edge("chat_node", END)
+    # tools_condition routes to the tool node when the model asked for one, otherwise to END
+    builder.add_conditional_edges("chat_node", tools_condition)
+    builder.add_edge("tools", "chat_node")
 
-chat_graph = builder.compile(checkpointer=checkpointer)
+    return builder.compile(checkpointer=checkpointer)

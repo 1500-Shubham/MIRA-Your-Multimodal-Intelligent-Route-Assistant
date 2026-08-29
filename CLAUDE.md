@@ -47,13 +47,16 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 
 ## Conventions
 
-- Async for anything doing IO - tools, routes, MCP calls.
+- Async everywhere for IO - tools, routes, MCP calls, checkpointer. The graph is compiled once in the FastAPI lifespan and reached via `request.app.state.graph`; never build it at import.
+- Prompts live in `agents/prompts.py`, never inline in a node. Prepend the system message at invoke time rather than writing it into state.
 - Money as integer paise, never floats. Datetimes timezone-aware.
 - State keys written by parallel branches need a reducer, or the run fails at runtime.
 - Raw provider payloads stay out of graph state - keep ids and summaries.
 - New settings go in `config/settings.py` and `backend/.env.example` together.
 - Routes parse and delegate; they hold no planning logic.
 - Every new endpoint gets a `.bru` request in `bruno/` with asserts, added in the same change.
+- A new MCP server goes in `MCP_SERVERS`; anything with an outward side effect goes in `EXCLUDED_TOOLS` so the model cannot call it.
+- With tools bound, Gemini returns content blocks, not a string - always pass message content through `_text()` before returning it.
 
 ## Commands
 

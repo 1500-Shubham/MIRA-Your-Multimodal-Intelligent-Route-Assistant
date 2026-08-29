@@ -32,7 +32,7 @@ That is a constrained optimisation problem, not a search problem. MIRA treats it
 | 0. Scaffold | Repo structure, conventions, docs, skills | Done |
 | 1. Foundations | `config/` wiring - settings, Gemini client, LangSmith, checkpointer, health route, basic chat graph | Done |
 | 2. Planning core | Preference extraction, trip planner, graph skeleton with checkpointing | Not started |
-| 3. Tools + MCP | Travel tools, MCP client and servers, fixture-first data | Not started |
+| 3. Tools + MCP | Travel tools, MCP client and servers | In progress - flights, maps, weather live; stays location-only; trains need a key; buses blocked |
 | 4. Optimisation | Weights, constraints, Pareto filtering, scoring, selection | Not started |
 | 5. Itinerary + validation | Day plan assembly, feasibility checks, bounded repair loop | Not started |
 | 6. Multimodal output | Gemini imagery, photo lookup, PDF booklet | Not started |
@@ -51,6 +51,7 @@ FastAPI            backend/main.py, backend/api/
   |
 LangGraph graph    backend/agents/graph/trip_graph.py
   |
+  +-- chat_node  <-> tools        ReAct loop, live today over the flight MCP
   +-- preference_extraction
   +-- trip_planner
   +-- parallel research  ---> MCP client ---> MCP servers / tools ---> real APIs or fixtures
@@ -131,21 +132,25 @@ Gated: any selection that commits spend.
 
 ## 9. Data sources - the open constraint
 
-India has no free public API for flights, rail or buses, and this is the main risk to phase 3. Current assessment:
+Verified by connecting to each source, not by reading marketing pages.
 
-| Domain | Realistic option | Notes |
+| Domain | Status | Source |
 | --- | --- | --- |
-| Flights | Amadeus Self-Service, or Google Flights via a search API | Amadeus test env has weak Indian LCC coverage |
-| Trains | Unofficial IRCTC mirrors | Official IRCTC access is partner-gated |
-| Buses | Aggregator scraping | RedBus has no public API |
-| Hotels | Amadeus Hotel Search | Booking and Expedia affiliate programs are gated |
-| Maps | OSRM or OpenRouteService, Google Distance Matrix when accuracy matters | Free tiers sufficient early |
-| Weather | Open-Meteo | Free, no key |
-| Activities | Search plus LLM extraction | No API exists for treks and tours |
+| Flights | **Live** | `https://mcp.kiwi.com` - Kiwi's public MCP server, no credentials. Real IndiGo and Air India fares in INR, plus a `bookingUrl` |
+| Maps | **Live** | Our own MCP server over Nominatim and OSRM. No key. Chandigarh→Manali returns 271 km, 3.9 h |
+| Weather | **Live** | Our own MCP server over Open-Meteo. No key. Forecast to 16 days, historical averages beyond that |
+| Stays | **Partial** | Our own MCP server over OpenStreetMap Overpass. No key. Real, correctly located hotels and guest houses - **but no prices and no availability** |
+| Trains | Needs a key | erail.in issues one on free signup; RapidAPI mirrors are the alternative. Both unaffiliated with Indian Railways |
+| Buses | **Blocked** | RedBus and AbhiBus are B2B only, reached through aggregators that require travel-agent registration |
+| Activities | Not started | No API exists for treks and tours; search plus extraction |
 
-Because of this, every tool ships with a fixture path first, reading recorded responses from `backend/data/`. `MIRA_PROVIDER_MODE=fixture` must always run the full pipeline offline. Live calls are added behind the same tool signature without touching the graph.
+Four of the seven run with **zero credentials**, which is what keeps the offline guarantee real.
 
-**Booking is a handoff, not a transaction.** Actually ticketing requires IATA accreditation or IRCTC B2B registration. MIRA's booking phase produces deep links and a booking checklist after human approval. Claiming autonomous booking would be false.
+**The stays gap is the one to watch.** OpenStreetMap gives us genuine hotels in the right places, which is enough to build geography and shortlists on, but the itinerary cannot cost a night's stay from it. The `find_stays` tool description forbids the model from inventing a rate, and it obeys - it says prices need checking directly. Closing this properly needs a commercial API; the free options seen so far are trial credits rather than a free tier.
+
+**Amadeus Self-Service is dead.** Announced 9 February 2026, decommissioned 17 July 2026, keys disabled. Only Enterprise keeps access, and Kiwi's Tequila API is invitation-only. Every guide still recommending either is out of date.
+
+**Booking stays a handoff, not a transaction.** Ticketing needs IATA accreditation or IRCTC B2B registration. Kiwi's `bookingUrl` fits exactly: MIRA recommends, the human approves, the link hands off the purchase.
 
 ## 10. Multimodal output
 
@@ -170,12 +175,14 @@ backend/
   main.py           FastAPI entrypoint, and how the server is run
   config/           settings · logging
   api/              routes.py - health, chat
+  mcp_servers/      MCP servers MIRA owns - maps · weather · stays, plus common.py
   agents/
-    graph/          state.py · chat_graph.py - each agent declares its own model and checkpointer
-    tools/          travel_tools.py and mcp_client.py
+    prompts.py      system prompts, versioned with the code
+    graph/          state.py · chat_graph.py - each agent declares its own model
+    tools/          mcp_client.py - MCP server config and tool filtering
     rag/            retriever.py
   utils/            helpers.py
-  notebooks/        01_basic_chat.ipynb
+  notebooks/        01_basic_chat.ipynb · 02_third_party_tools.ipynb
   data/             sqlite checkpoints, fixtures, artifacts
 bruno/              API collection, one .bru per request
 docs/               this document
@@ -191,6 +198,7 @@ docs/               this document
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
 | `POST /chat` | Runs the chat graph for a `thread_id` and returns the reply plus turn count |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
+| `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
 
 Passing the same `thread_id` replays that conversation from the SQLite checkpointer, so history survives restarts.
 
@@ -204,7 +212,7 @@ cd bruno && npx @usebruno/cli run --env local -r
 
 The requests are a sequence, not isolated calls. `Chat/01` generates a fresh `threadId` in a pre-request script and sends the first turn; `Chat/02` reuses that id and asserts the reply still contains the name; `State` then reads the same thread back out of SQLite and asserts the roles come back as `human, ai, human, ai`. So the collection is a real regression check on checkpointing rather than a way to fire requests by hand. Running `Chat/02` or `State` alone fails, because `{{threadId}}` only exists once `Chat/01` has run.
 
-Every new endpoint gets a `.bru` request with asserts.
+`Tools/tools` asserts `search-flight` is bound and `feedback-to-devs` is not, so nobody can quietly expose the feedback channel to the model. Every new endpoint gets a `.bru` request with asserts.
 
 The structure is deliberately flat. New folders appear when a real file needs one, not in advance.
 
@@ -227,10 +235,21 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | Model and checkpointer declared per agent, not in `config/` | Different agents need different models, temperatures and persistence; `config/` keeps only settings and logging, which really are global |
 | 2026-08-29 | All configuration in `.env`, loaded once by `config/settings.py` | `load_dotenv` at import means self-configuring libraries need no wiring; a `config/langsmith.py` that copied settings into `os.environ` was deleted as redundant |
 | 2026-08-29 | `Settings` has no defaults - every field required | Defaults in the class duplicated the values in `.env.example`, so the two could silently drift. The class is now a typed contract that fails at startup on a missing or misspelled key, and `.env` alone holds values |
+| 2026-08-29 | Kiwi.com's public MCP server for flight search | Verified working on Indian domestic routes with no credentials, returns booking links, and is genuinely MCP - which is the architecture MIRA is arguing for |
 | 2026-08-29 | Bruno for the API collection, committed to the repo | `.bru` files are plain text, so requests are reviewable in a diff and runnable in CI, unlike a Postman workspace |
 | 2026-08-29 | Paths in `.env` are relative to the repo root, resolved in `settings` | The server runs from `backend/` and notebooks from `backend/notebooks/`; a validator makes the checkpoint path absolute so both see the same database |
 | 2026-08-29 | Server runs via `python main.py`, not a uvicorn CLI invocation | Host, port and reload come from `.env` like everything else instead of being hardcoded in a Makefile |
-| 2026-08-29 | Routes are sync, not async | `SqliteSaver` has no async path; FastAPI runs sync routes in a threadpool. Revisit with `AsyncSqliteSaver` when the graph does real parallel IO |
+| 2026-08-29 | Routes and the graph are async, on `AsyncSqliteSaver` | MCP tools are async, so the sync `SqliteSaver` had to go. This supersedes the earlier sync-routes decision |
+| 2026-08-29 | The graph is built once in the FastAPI lifespan, not at import | Loading MCP tools is an await, and `AsyncSqliteSaver` owns a connection that must be closed on shutdown. Routes reach it through `request.app.state.graph` |
+| 2026-08-29 | The prompt forbids answering travel facts from memory | Asked about December weather in Manali the model answered -3C to 10C with no tool call, and said it was "based on historical averages". The tool returns 1.9C to 15.9C. It invented numbers and attributed them to data - the exact failure MIRA exists to avoid |
+| 2026-08-29 | The system prompt is maintained as one document, not patched incrementally | The bug above was self-inflicted: a new rule saying "call the tool" was added above an older line saying "only search when the user needs live prices, schedules or availability", and the narrower line won. Contradictions in a prompt resolve silently and look like model failure |
+| 2026-08-29 | We write our own MCP servers for maps, weather and stays | Nominatim, OSRM, Open-Meteo and Overpass are all free and keyless, so wrapping them ourselves beats trusting a third-party server, and building servers is the architecture the project is arguing for |
+| 2026-08-29 | Tool descriptions carry the guardrails, not just the schema | `find_stays` states it has no prices, so the model reports that instead of inventing a rate. The description is the only thing the model reads at decision time |
+| 2026-08-29 | Geocoding results are cached in `mcp_servers/common.py` | Nominatim's policy is one request per second; a trip touching the same city repeatedly would breach it |
+| 2026-08-29 | Prompts live in the repo, not LangSmith Hub, for the MVP | Pulling prompts at startup would break the zero-credential offline guarantee and keep behaviour changes out of git history. LangSmith Hub stays available for iterating in the Playground; the winning text is pasted back and committed. Revisit once prompts need editing without a deploy |
+| 2026-08-29 | A system prompt forces IATA codes on flight searches | "Delhi to Goa" resolved to GOA - Genoa, Italy - and returned a confident wrong answer at ₹26,165. With codes forced it returns GOI, Goa, India at ₹11,895. Nothing errored either way, which is what made it dangerous |
+| 2026-08-29 | The system prompt is prepended per call, not stored in state | Keeps conversation history clean and lets the prompt change without rewriting stored threads |
+| 2026-08-29 | `feedback-to-devs` is filtered out of the bound tools | It posts real messages to Kiwi's developers; an autonomous agent must not be able to call it |
 | 2026-08-29 | `gemini-2.5-flash` as the default model | `gemini-flash-latest` returns content blocks with thinking signatures instead of plain text, which complicates every consumer |
 
 ## 14. Open questions
