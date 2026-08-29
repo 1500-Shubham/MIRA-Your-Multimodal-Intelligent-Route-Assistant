@@ -1,0 +1,21 @@
+meta {
+  name: 02 State - what the thread holds
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/state/{{threadId}}
+  body: none
+  auth: none
+}
+
+docs {
+  Everything persisted for `threadId`: the full message history including the tool
+  round trips, plus `itinerary` once one has been written. Read-only - safe to call
+  at any point while conversing.
+}
+
+assert {
+  res.status: eq 200
+}

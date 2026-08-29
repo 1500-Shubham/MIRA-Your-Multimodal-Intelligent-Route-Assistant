@@ -1,0 +1,46 @@
+meta {
+  name: 01 Converse - re-send this until the plan appears
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "I want to go from Chandigarh to Manali by road for 3 days starting 20 December 2026, 2 people, no more than 6 hours travel a day.",
+    "thread_id": "{{threadId}}"
+  }
+}
+
+docs {
+  The whole graph, one endpoint.
+
+  `threadId` comes from the environment, NOT from a pre-request script, so every send
+  continues the same conversation. Edit the message, send, read the reply, edit again.
+  MIRA gathers over several turns and answers `itinerary: null` until it has enough,
+  then the itinerary node fires and `itinerary` carries the day-wise plan.
+
+  Response fields:
+    reply       what to show the user; the plan itself once one exists
+    tool_calls  what THIS turn called, empty when answered from history
+    turns       messages stored on the thread so far
+    itinerary   null until a plan is built
+
+  To start over, change `threadId` in the local environment. The old thread stays
+  in SQLite and can still be read with `02-state`.
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("thread is accumulating", function() {
+    expect(res.getBody().turns).to.be.above(0);
+  });
+}

@@ -3,8 +3,9 @@ from fastapi import APIRouter, Request
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
-from agents.tools.mcp_client import MCP_SERVERS, list_mcp_tools
+from agents.tools.mcp_client import EXCLUDED_TOOLS, MCP_SERVERS, list_mcp_tools
 from config.settings import settings
+from utils.helpers import text_of
 
 router = APIRouter()
 
@@ -27,6 +28,9 @@ class ChatResponse(BaseModel):
     turns: int
     tool_calls: list[ToolCall]
 
+    # set only when the turn produced a day-wise plan; reply carries the same text
+    itinerary: str | None = None
+
 
 class Message(BaseModel):
     role: str
@@ -35,6 +39,7 @@ class Message(BaseModel):
 
 class StateResponse(BaseModel):
     thread_id: str
+    itinerary: str | None = None
     messages: list[Message]
 
 
@@ -47,13 +52,6 @@ class ToolInfo(BaseModel):
 
 def _config(thread_id: str) -> dict:
     return {"configurable": {"thread_id": thread_id}}
-
-
-# with tools bound, Gemini returns a list of content blocks rather than a plain string
-def _text(content) -> str:
-    if isinstance(content, str):
-        return content
-    return "".join(part.get("text", "") for part in content if isinstance(part, dict))
 
 
 def _tool_calls(messages) -> list[ToolCall]:
@@ -74,8 +72,6 @@ def health() -> dict:
 
 @router.get("/tools", response_model=list[ToolInfo])
 async def tools() -> list[ToolInfo]:
-    from agents.tools.mcp_client import EXCLUDED_TOOLS
-
     return [
         ToolInfo(
             name=tool.name,
@@ -99,9 +95,10 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
     result = await graph.ainvoke({"messages": [HumanMessage(content=body.message)]}, config=config)
     return ChatResponse(
         thread_id=body.thread_id,
-        reply=_text(result["messages"][-1].content),
+        reply=text_of(result["messages"][-1].content),
         turns=len(result["messages"]),
         tool_calls=_tool_calls(result["messages"][offset:]),
+        itinerary=result.get("itinerary"),
     )
 
 
@@ -110,5 +107,6 @@ async def state(request: Request, thread_id: str) -> StateResponse:
     snapshot = await request.app.state.graph.aget_state(_config(thread_id))
     return StateResponse(
         thread_id=thread_id,
-        messages=[Message(role=m.type, content=_text(m.content)) for m in snapshot.values.get("messages", [])],
+        itinerary=snapshot.values.get("itinerary"),
+        messages=[Message(role=m.type, content=text_of(m.content)) for m in snapshot.values.get("messages", [])],
     )

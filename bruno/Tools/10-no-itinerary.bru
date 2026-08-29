@@ -1,0 +1,32 @@
+meta {
+  name: 10 Lookup does not plan
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Cheapest flight Delhi to Goa on 5 November 2026, 1 adult. One line.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-10-no-itinerary-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("a one-off lookup leaves itinerary null", function() {
+    expect(res.getBody().itinerary).to.equal(null);
+  });
+}

@@ -1,0 +1,32 @@
+meta {
+  name: 07 No tool - background question
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "What is Manali known for? One line.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-07-no-tool-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("answered without touching any tool", function() {
+    expect(res.getBody().tool_calls).to.have.lengthOf(0);
+  });
+}

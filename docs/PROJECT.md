@@ -34,7 +34,7 @@ That is a constrained optimisation problem, not a search problem. MIRA treats it
 | 2. Planning core | Preference extraction, trip planner, graph skeleton with checkpointing | Not started |
 | 3. Tools + MCP | Travel tools, MCP client and servers | In progress - flights, maps, weather live; stays location-only; trains need a key; buses blocked |
 | 4. Optimisation | Weights, constraints, Pareto filtering, scoring, selection | Not started |
-| 5. Itinerary + validation | Day plan assembly, feasibility checks, bounded repair loop | Not started |
+| 5. Itinerary + validation | Day plan assembly, feasibility checks, bounded repair loop | In progress - itinerary node live; validation not started |
 | 6. Multimodal output | Gemini imagery, photo lookup, PDF booklet | Not started |
 | 7. HITL | Approval interrupt, resume-after-decision, approval route | Not started |
 | 8. Booking handoff | Deep links and booking checklist behind approval | Not started |
@@ -51,7 +51,9 @@ FastAPI            backend/main.py, backend/api/
   |
 LangGraph graph    backend/agents/graph/trip_graph.py
   |
-  +-- chat_node  <-> tools        ReAct loop, live today over the flight MCP
+  +-- chat_node  <-> tools        ReAct loop over flights, maps, weather, stays
+  +-- route_after_chat           tools | itinerary | END
+  +-- itinerary                  day-wise plan, no tools bound - prose only
   +-- preference_extraction
   +-- trip_planner
   +-- parallel research  ---> MCP client ---> MCP servers / tools ---> real APIs or fixtures
@@ -73,7 +75,7 @@ Nodes stay thin. Anything that is real logic - scoring, validation, fare maths -
 
 Lives in `backend/agents/graph/state.py`.
 
-Today it holds `ChatState` only - a `messages` list with the `add_messages` reducer, which is what the basic chat graph runs on. `TripState` below is the phase 2 target; raw provider payloads stay out of it, so it carries ids and summaries rather than full search results.
+Today it holds `ChatState` - a `messages` list with the `add_messages` reducer, plus `itinerary`, set only on turns that produced a day-wise plan so the PDF stage can pick it up later. `TripState` below is the phase 2 target; raw provider payloads stay out of it, so it carries ids and summaries rather than full search results.
 
 Two ways to read state back out of the checkpointer, and they are not interchangeable:
 
@@ -196,7 +198,79 @@ docs/               this document
 | Endpoint | Does |
 | --- | --- |
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
-| `POST /chat` | Runs the chat graph for a `thread_id` and returns the reply plus turn count |
+| `POST /chat` | Runs the graph for a `thread_id`; returns reply, turn count, this turn's `tool_calls`, and `itinerary` when one was built |
+| `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
+| `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
+
+Passing the same `thread_id` replays that conversation from the SQLite checkpointer, so history survives restarts.
+
+### Exercising the API
+
+`bruno/` is a [Bruno](https://usebruno.com) collection - plain `.bru` text files, so requests diff and review like code instead of living in someone's Postman account. Open the folder in the Bruno app, pick the `local` environment, or run it headless:
+
+```bash
+cd bruno && npx @usebruno/cli run --env local -r
+```
+
+Three folders, two different jobs:
+
+| Folder | Job | Thread |
+| --- | --- | --- |
+| `Health` | Is it up, which servers loaded | - |
+| `Tools` | One request per behaviour, each asserting **which tool the model reached for** | fresh per request, generated in a pre-request script |
+| `Chat` | The whole graph through one endpoint, re-sent by hand until a plan appears | sticky `{{threadId}}` from the environment |
+
+`Tools` is the regression suite: `search-flight` resolves Goa to GOI not Genoa, `road_route` is called instead of answering from memory, near-term weather uses forecast and far-future uses seasonal, `find_stays` never quotes a price, background questions touch no tool, and a one-off lookup leaves `itinerary` null.
+
+`Chat/01-converse` is the one to re-send. Its `thread_id` comes from the environment rather than a script, so each send continues the same conversation - MIRA gathers over several turns, answering with `itinerary: null` until it has enough, then the itinerary node fires. Change `threadId` in the environment to start a fresh conversation.
+
+**These tests assert model behaviour, so they are not fully deterministic.** Tool choice varies run to run: `09-itinerary` once gathered road and weather but skipped `find_stays` despite the request saying "include where to stay", and wrote a plan anyway. Assertions that pin an exact tool set will flake; assert that the model gathered, and let the validation node catch a plan with a missing piece.
+
+## 10. Multimodal output
+
+Generated images of real places are not trustworthy - a generated Dal Lake does not look like Dal Lake. So the split is: real photography with attribution for actual destinations, and Gemini generation for covers, section art and illustrated route maps. The PDF booklet carries the cover, day-wise plan, routes, stays, transport, cost breakdown and activity recommendations.
+
+## 11. Observability
+
+LangSmith traces every run: LLM calls and prompts, tool calls and their latency, node transitions, intermediate state, token usage and failures.
+
+There is no tracing setup code. `config/settings.py` calls `load_dotenv` at import, so the `LANGSMITH_*` values in `.env` reach `os.environ` and LangSmith configures itself. A chat call currently produces this span tree in the `MIRA` project:
+
+```
+LangGraph                4.1s
+  chat_node              3.6s
+    ChatGoogleGenerativeAI  3.6s
+```
+
+## 12. Repository layout
+
+```
+backend/
+  main.py           FastAPI entrypoint, and how the server is run
+  config/           settings · logging
+  api/              routes.py - health, chat
+  mcp_servers/      MCP servers MIRA owns - maps · weather · stays, plus common.py
+  agents/
+    prompts.py      system prompts, versioned with the code
+    graph/          state.py · chat_graph.py - each agent declares its own model
+    tools/          mcp_client.py - MCP server config and tool filtering
+    rag/            retriever.py
+  utils/            helpers.py
+  notebooks/        01_basic_chat.ipynb · 02_third_party_tools.ipynb
+  data/             sqlite checkpoints, fixtures, artifacts
+bruno/              API collection, one .bru per request
+docs/               this document
+.claude/skills/     mira-agent · mira-doc-sync
+```
+
+### Running it
+
+`make run` is `cd backend && python main.py`. `main.py` calls `uvicorn.run` itself, taking host, port and reload from `.env` via settings, so changing `MIRA_PORT` needs no code edit - but `bruno/environments/local.bru` has to be pointed at the same port by hand. Running from inside `backend/` is deliberate - `backend/` has no `__init__.py`, so modules import as `config.settings` and `agents.graph.chat_graph` with `backend/` as the working directory.
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
+| `POST /chat` | Runs the graph for a `thread_id`; returns reply, turn count, this turn's `tool_calls`, and `itinerary` when one was built |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
 | `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
 
@@ -241,6 +315,12 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | Server runs via `python main.py`, not a uvicorn CLI invocation | Host, port and reload come from `.env` like everything else instead of being hardcoded in a Makefile |
 | 2026-08-29 | Routes and the graph are async, on `AsyncSqliteSaver` | MCP tools are async, so the sync `SqliteSaver` had to go. This supersedes the earlier sync-routes decision |
 | 2026-08-29 | The graph is built once in the FastAPI lifespan, not at import | Loading MCP tools is an await, and `AsyncSqliteSaver` owns a connection that must be closed on shutdown. Routes reach it through `request.app.state.graph` |
+| 2026-08-29 | Bruno splits into `Tools` behaviour tests and one `Chat` conversation request | The two have opposite needs: behaviour tests want a fresh thread each time and strict assertions, conversation wants a sticky thread and no assertions getting in the way |
+| 2026-08-29 | Bruno assertions check that the model gathered, not which exact tools it used | Tool choice is non-deterministic. A run that skipped `find_stays` on an explicit "include where to stay" failed a strict assertion - the useful signal is a missing piece in the plan, which belongs to validation, not to a flaky test |
+| 2026-08-29 | The itinerary node runs behind two gates, not on every turn | A single fare lookup or a general question has nothing to plan. The turn must have used a travel tool, and a small structured classification must say the user asked for a journey. Otherwise every message pays for an unwanted plan |
+| 2026-08-29 | The itinerary node has no tools bound | It may only write prose from what `chat_node` already gathered. With tools bound it could emit a tool call as its final message, leaving the user with an empty reply, and it could fetch facts nobody validated |
+| 2026-08-29 | The itinerary instruction is a trailing `HumanMessage`, not a `SystemMessage` | A trailing system message produced a two-line sign-off instead of a plan. As a human turn it reads as "now write the plan" and works |
+| 2026-08-29 | `chat_node` retries empty model responses, then raises | Gemini intermittently returns a candidate with no text, no tool call and zero output tokens. Measured 6/6 empty in one sample, 0/6 in another minutes later. Untreated the user gets a blank reply; raising keeps the failure visible in LangSmith |
 | 2026-08-29 | The prompt forbids answering travel facts from memory | Asked about December weather in Manali the model answered -3C to 10C with no tool call, and said it was "based on historical averages". The tool returns 1.9C to 15.9C. It invented numbers and attributed them to data - the exact failure MIRA exists to avoid |
 | 2026-08-29 | The system prompt is maintained as one document, not patched incrementally | The bug above was self-inflicted: a new rule saying "call the tool" was added above an older line saying "only search when the user needs live prices, schedules or availability", and the narrower line won. Contradictions in a prompt resolve silently and look like model failure |
 | 2026-08-29 | We write our own MCP servers for maps, weather and stays | Nominatim, OSRM, Open-Meteo and Overpass are all free and keyless, so wrapping them ourselves beats trusting a third-party server, and building servers is the architecture the project is arguing for |

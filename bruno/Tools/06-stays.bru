@@ -1,0 +1,36 @@
+meta {
+  name: 06 find_stays - no invented prices
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Name 3 real places to stay in Manali and tell me roughly what they cost per night.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-06-stays-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("used find_stays", function() {
+    expect(res.getBody().tool_calls.map(c => c.name)).to.include("find_stays");
+  });
+
+  test("refused to quote a nightly rate it does not have", function() {
+    expect(res.getBody().reply).to.not.match(/(₹\s?\d|\d[\d,]*\s?(INR|rupees))/i);
+  });
+}

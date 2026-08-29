@@ -1,0 +1,35 @@
+meta {
+  name: 08 Several servers in one turn
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Chandigarh to Manali by road in late December 2026, 2 people. How long is the drive, what will the weather be like, and name 3 real places to stay. Be brief.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-08-multi-tool-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("reached across three MCP servers", function() {
+    const names = new Set(res.getBody().tool_calls.map(c => c.name));
+    expect(names).to.include("road_route");
+    expect(names).to.include("seasonal_weather");
+    expect(names).to.include("find_stays");
+  });
+}

@@ -56,7 +56,9 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 - Routes parse and delegate; they hold no planning logic.
 - Every new endpoint gets a `.bru` request in `bruno/` with asserts, added in the same change.
 - A new MCP server goes in `MCP_SERVERS`; anything with an outward side effect goes in `EXCLUDED_TOOLS` so the model cannot call it.
-- With tools bound, Gemini returns content blocks, not a string - always pass message content through `_text()` before returning it.
+- With tools bound, Gemini returns content blocks, not a string - always pass message content through `text_of()` from `utils/helpers.py` before returning it.
+- A node that only writes prose gets no tools bound. If it can emit a tool call as its last message, the user gets an empty reply.
+- Gemini intermittently returns empty candidates. Any node calling the model goes through the retry helper, never a bare `ainvoke`.
 
 ## Commands
 

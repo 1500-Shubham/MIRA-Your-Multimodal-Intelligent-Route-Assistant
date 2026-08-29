@@ -1,0 +1,42 @@
+meta {
+  name: 09 Itinerary node fires
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Plan a 3 day trip from Chandigarh to Manali by road starting 20 December 2026 for 2 people. No more than 6 hours travel in a day. Include where to stay and the weather.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-09-itinerary-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("gathered real data before planning", function() {
+    // which tools the model picks varies run to run, so assert it gathered, not what
+    const names = new Set(res.getBody().tool_calls.map(c => c.name));
+    expect(names.size).to.be.at.least(2);
+    expect(names).to.include("road_route");
+  });
+
+  test("produced a day-wise plan", function() {
+    const plan = res.getBody().itinerary;
+    expect(plan).to.be.a("string");
+    expect(plan).to.match(/Day 1/i);
+    expect(plan).to.match(/Day 3/i);
+  });
+}

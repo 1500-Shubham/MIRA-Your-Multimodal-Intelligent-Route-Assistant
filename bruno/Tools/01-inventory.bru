@@ -1,5 +1,5 @@
 meta {
-  name: MCP tool inventory
+  name: 01 Inventory - what is loaded
   type: http
   seq: 1
 }
@@ -18,17 +18,12 @@ tests {
   test("every MCP server is loaded and its tools bound", function() {
     const bound = res.getBody().filter(t => t.bound).map(t => t.name).sort();
     expect(bound).to.eql([
-      "find_stays",
-      "geocode_place",
-      "road_route",
-      "search-flight",
-      "seasonal_weather",
-      "weather_forecast"
+      "find_stays", "geocode_place", "road_route",
+      "search-flight", "seasonal_weather", "weather_forecast"
     ]);
   });
 
   test("feedback-to-devs is never bound", function() {
-    const feedback = res.getBody().find(t => t.name === "feedback-to-devs");
-    expect(feedback.bound).to.equal(false);
+    expect(res.getBody().find(t => t.name === "feedback-to-devs").bound).to.equal(false);
   });
 }

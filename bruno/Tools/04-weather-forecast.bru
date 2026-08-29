@@ -1,0 +1,34 @@
+meta {
+  name: 04 weather_forecast - near term
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "What is the weather in Srinagar over the next 3 days? Two lines.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-04-weather-forecast-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("used the forecast tool, not seasonal", function() {
+    const names = res.getBody().tool_calls.map(c => c.name);
+    expect(names).to.include("weather_forecast");
+    expect(names).to.not.include("seasonal_weather");
+  });
+}

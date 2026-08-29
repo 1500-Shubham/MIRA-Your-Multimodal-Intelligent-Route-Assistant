@@ -1,0 +1,32 @@
+meta {
+  name: 03 road_route
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "How far is Jaipur from Udaipur by road and how long does it take? One line.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-03-maps-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("used road_route instead of answering from memory", function() {
+    expect(res.getBody().tool_calls.map(c => c.name)).to.include("road_route");
+  });
+}

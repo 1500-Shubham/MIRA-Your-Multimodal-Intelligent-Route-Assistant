@@ -1,0 +1,38 @@
+meta {
+  name: 05 seasonal_weather - far future
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "What is the weather like in Manali in late December 2026? Two lines, and say whether that is a forecast.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-05-weather-seasonal-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("used seasonal averages beyond forecast range", function() {
+    const names = res.getBody().tool_calls.map(c => c.name);
+    expect(names).to.include("seasonal_weather");
+    expect(names).to.not.include("weather_forecast");
+  });
+
+  test("labelled it an average, not a forecast", function() {
+    expect(res.getBody().reply).to.match(/average|historical|not a forecast/i);
+  });
+}

@@ -1,0 +1,37 @@
+meta {
+  name: 02 search-flight
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Cheapest flight Delhi to Goa on 5 November 2026, 1 adult. One line, name the arrival airport and country.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-02-flights-" + Date.now());
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("used search-flight", function() {
+    expect(res.getBody().tool_calls.map(c => c.name)).to.include("search-flight");
+  });
+
+  test("resolved Goa to GOI, not Genoa", function() {
+    const call = res.getBody().tool_calls.find(c => c.name === "search-flight");
+    expect(["GOI", "GOX"]).to.include(call.args.flyTo);
+  });
+}
