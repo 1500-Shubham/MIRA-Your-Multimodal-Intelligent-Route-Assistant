@@ -4,7 +4,7 @@ install:
 	python -m pip install -r backend/requirements.txt
 
 run:
-	cd backend && uvicorn main:app --reload --port 8000
+	cd backend && python main.py
 
 notebook:
 	cd backend && jupyter lab notebooks

@@ -25,6 +25,7 @@ backend/
   utils/        shared helpers
   notebooks/    per-agent prototyping, created on demand
   data/         fixtures, checkpoints, artifacts
+bruno/          API collection (Bruno) - open the folder, or `npx @usebruno/cli run --env local`
 docs/           living project documentation
 .claude/skills/ project skills
 ```

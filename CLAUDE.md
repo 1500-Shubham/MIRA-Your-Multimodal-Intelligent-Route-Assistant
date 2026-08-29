@@ -7,7 +7,7 @@ MIRA is an agentic travel planner: FastAPI backend, LangGraph orchestration, MCP
 ```
 backend/
   main.py           FastAPI entrypoint
-  config/           all global setup - settings, llm, langsmith, checkpointer, logging
+  config/           settings and logging - only what is genuinely global
   api/              routes
   agents/
     graph/          state and the LangGraph graphs
@@ -16,6 +16,7 @@ backend/
   utils/            small pure helpers
   notebooks/        created per agent, on demand
   data/             fixtures, checkpoints, generated artifacts
+bruno/              API collection - one .bru file per request
 ```
 
 Keep it flat. Add a folder only when a real file needs it - do not pre-create structure for work that has not started.
@@ -28,7 +29,13 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 
 **One agent, one file.** An agent keeps its state, nodes and graph together in a single readable module under `agents/graph/`. Split only when the file genuinely stops being readable.
 
-**Global setup lives in `config/`.** Model clients, tracing, checkpointer, settings and logging are declared once there and imported everywhere. Never construct an LLM client, a checkpointer or a tracer inside a node or a route.
+**`.env` is the only place configuration is declared.** `config/settings.py` is a typed contract over it, not a second copy of it: every field is required and **no field has a default**. A value that appears in both the class and `.env` is a bug waiting to happen. Adding a setting means adding it to `settings.py` and `backend/.env.example` and your own `.env`.
+
+`load_dotenv` runs at import there too, so every value also lands in `os.environ` and anything that self-configures from the environment - LangSmith above all - needs no wiring code. Never write a module whose job is to copy settings into `os.environ`.
+
+**`config/` holds only what is genuinely global** - settings and logging. The model and the checkpointer belong to the agent that uses them, declared at the top of that agent's own file, because different agents want different models, temperatures and persistence. Import `settings` for the defaults; override per agent where it matters.
+
+**Never construct a model client inside a node function.** Declare it once at module level in the agent file. A client built per invocation re-reads credentials and re-establishes transport on every turn.
 
 **Update the doc.** Any change to the graph, state, tools or phase status updates `docs/PROJECT.md` in the same change. Architectural choices get a Decision Log row.
 
@@ -46,11 +53,12 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 - Raw provider payloads stay out of graph state - keep ids and summaries.
 - New settings go in `config/settings.py` and `backend/.env.example` together.
 - Routes parse and delegate; they hold no planning logic.
+- Every new endpoint gets a `.bru` request in `bruno/` with asserts, added in the same change.
 
 ## Commands
 
 ```bash
 make install     # pip install -r backend/requirements.txt
-make run         # uvicorn on :8000
+make run         # python main.py - host, port and reload come from .env
 make notebook    # jupyter lab in backend/notebooks
 ```

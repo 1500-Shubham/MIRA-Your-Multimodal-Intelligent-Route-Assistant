@@ -11,6 +11,10 @@ venv/
 !.env.example
 
 
+# Local state and generated output
+backend/data/*.sqlite*
+backend/data/artifacts/
+
 # Notebooks
 .ipynb_checkpoints/
 

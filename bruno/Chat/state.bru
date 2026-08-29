@@ -1,0 +1,22 @@
+meta {
+  name: Thread state from the checkpointer
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/state/{{threadId}}
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("replays the whole conversation from the database", function() {
+    const roles = res.getBody().messages.map(m => m.role);
+    expect(roles).to.eql(["human", "ai", "human", "ai"]);
+  });
+}

@@ -1,0 +1,32 @@
+meta {
+  name: 01 Start thread
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "My name is Shubham and I want to visit Manali.",
+    "thread_id": "{{threadId}}"
+  }
+}
+
+vars:pre-request {
+  threadId: 1
+  baseUrl: http://localhost:3000
+}
+
+assert {
+  res.status: eq 200
+  res.body.turns: eq 2
+}
+
+script:pre-request {
+  bru.setVar("threadId", "bruno-" + Date.now());
+}

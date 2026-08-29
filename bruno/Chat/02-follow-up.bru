@@ -1,0 +1,33 @@
+meta {
+  name: 02 Follow up in same thread
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "In one short sentence: what is my name and where do I want to go?",
+    "thread_id": "{{threadId}}"
+  }
+}
+
+vars:pre-request {
+  threadId: 1
+}
+
+assert {
+  res.status: eq 200
+  res.body.turns: eq 4
+}
+
+tests {
+  test("recalls the name from the previous turn", function() {
+    expect(res.getBody().reply).to.contain("Shubham");
+  });
+}

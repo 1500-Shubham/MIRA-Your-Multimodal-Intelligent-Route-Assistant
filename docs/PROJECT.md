@@ -30,7 +30,7 @@ That is a constrained optimisation problem, not a search problem. MIRA treats it
 | Phase | Scope | State |
 | --- | --- | --- |
 | 0. Scaffold | Repo structure, conventions, docs, skills | Done |
-| 1. Foundations | `config/` wiring - settings, Gemini client, LangSmith, checkpointer, health route | Not started |
+| 1. Foundations | `config/` wiring - settings, Gemini client, LangSmith, checkpointer, health route, basic chat graph | Done |
 | 2. Planning core | Preference extraction, trip planner, graph skeleton with checkpointing | Not started |
 | 3. Tools + MCP | Travel tools, MCP client and servers, fixture-first data | Not started |
 | 4. Optimisation | Weights, constraints, Pareto filtering, scoring, selection | Not started |
@@ -68,9 +68,20 @@ LangSmith traces the whole execution.
 
 Nodes stay thin. Anything that is real logic - scoring, validation, fare maths - is a plain function in `utils/` or its own module, so it can be tested without running the graph.
 
-## 5. TripState
+## 5. State
 
-Lives in `backend/agents/graph/state.py`. Raw provider payloads stay out of it - keep ids and summaries so state stays small enough to keep passing to the model.
+Lives in `backend/agents/graph/state.py`.
+
+Today it holds `ChatState` only - a `messages` list with the `add_messages` reducer, which is what the basic chat graph runs on. `TripState` below is the phase 2 target; raw provider payloads stay out of it, so it carries ids and summaries rather than full search results.
+
+Two ways to read state back out of the checkpointer, and they are not interchangeable:
+
+| Call | Returns |
+| --- | --- |
+| `graph.get_state(config)` | One snapshot, the latest. Its `values["messages"]` is the whole conversation, because `add_messages` accumulates |
+| `graph.get_state_history(config)` | Every checkpoint, newest first - each one holding the full message list as it stood then |
+
+`GET /state/{thread_id}` uses `get_state`. History is for time travel and for inspecting a paused graph, not for listing messages: a four-message thread has six checkpoints, and summing messages across them gives twelve.
 
 | Key | Holds |
 | --- | --- |
@@ -142,25 +153,58 @@ Generated images of real places are not trustworthy - a generated Dal Lake does 
 
 ## 11. Observability
 
-LangSmith traces every run: LLM calls and prompts, tool calls and their latency, node transitions, intermediate state, token usage and failures. Runs are tagged by trip session so a plan can be replayed end to end. Setup lives in `backend/config/langsmith.py`.
+LangSmith traces every run: LLM calls and prompts, tool calls and their latency, node transitions, intermediate state, token usage and failures.
+
+There is no tracing setup code. `config/settings.py` calls `load_dotenv` at import, so the `LANGSMITH_*` values in `.env` reach `os.environ` and LangSmith configures itself. A chat call currently produces this span tree in the `MIRA` project:
+
+```
+LangGraph                4.1s
+  chat_node              3.6s
+    ChatGoogleGenerativeAI  3.6s
+```
 
 ## 12. Repository layout
 
 ```
 backend/
-  main.py           FastAPI entrypoint
-  config/           settings · llm · langsmith · checkpointer · logging
-  api/              routes
+  main.py           FastAPI entrypoint, and how the server is run
+  config/           settings · logging
+  api/              routes.py - health, chat
   agents/
-    graph/          state.py and the LangGraph graphs
+    graph/          state.py · chat_graph.py - each agent declares its own model and checkpointer
     tools/          travel_tools.py and mcp_client.py
     rag/            retriever.py
   utils/            helpers.py
-  notebooks/        per-agent prototyping, created on demand
-  data/             fixtures, checkpoints, artifacts
-docs/               this document and decision records
+  notebooks/        01_basic_chat.ipynb
+  data/             sqlite checkpoints, fixtures, artifacts
+bruno/              API collection, one .bru per request
+docs/               this document
 .claude/skills/     mira-agent · mira-doc-sync
 ```
+
+### Running it
+
+`make run` is `cd backend && python main.py`. `main.py` calls `uvicorn.run` itself, taking host, port and reload from `.env` via settings, so changing `MIRA_PORT` needs no code edit - but `bruno/environments/local.bru` has to be pointed at the same port by hand. Running from inside `backend/` is deliberate - `backend/` has no `__init__.py`, so modules import as `config.settings` and `agents.graph.chat_graph` with `backend/` as the working directory.
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
+| `POST /chat` | Runs the chat graph for a `thread_id` and returns the reply plus turn count |
+| `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
+
+Passing the same `thread_id` replays that conversation from the SQLite checkpointer, so history survives restarts.
+
+### Exercising the API
+
+`bruno/` is a [Bruno](https://usebruno.com) collection - plain `.bru` text files, so requests diff and review like code instead of living in someone's Postman account. Open the folder in the Bruno app, pick the `local` environment, or run the whole thing headless:
+
+```bash
+cd bruno && npx @usebruno/cli run --env local -r
+```
+
+The requests are a sequence, not isolated calls. `Chat/01` generates a fresh `threadId` in a pre-request script and sends the first turn; `Chat/02` reuses that id and asserts the reply still contains the name; `State` then reads the same thread back out of SQLite and asserts the roles come back as `human, ai, human, ai`. So the collection is a real regression check on checkpointing rather than a way to fire requests by hand. Running `Chat/02` or `State` alone fails, because `{{threadId}}` only exists once `Chat/01` has run.
+
+Every new endpoint gets a `.bru` request with asserts.
 
 The structure is deliberately flat. New folders appear when a real file needs one, not in advance.
 
@@ -180,6 +224,14 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | Raw payloads out of graph state | Full search results in TripState would blow up context |
 | 2026-08-29 | Every agent prototyped in a notebook first | Faster iteration than restarting the API on every change |
 | 2026-08-29 | Single-line comments only, project-wide | Explanation belongs in this document, not scattered in source |
+| 2026-08-29 | Model and checkpointer declared per agent, not in `config/` | Different agents need different models, temperatures and persistence; `config/` keeps only settings and logging, which really are global |
+| 2026-08-29 | All configuration in `.env`, loaded once by `config/settings.py` | `load_dotenv` at import means self-configuring libraries need no wiring; a `config/langsmith.py` that copied settings into `os.environ` was deleted as redundant |
+| 2026-08-29 | `Settings` has no defaults - every field required | Defaults in the class duplicated the values in `.env.example`, so the two could silently drift. The class is now a typed contract that fails at startup on a missing or misspelled key, and `.env` alone holds values |
+| 2026-08-29 | Bruno for the API collection, committed to the repo | `.bru` files are plain text, so requests are reviewable in a diff and runnable in CI, unlike a Postman workspace |
+| 2026-08-29 | Paths in `.env` are relative to the repo root, resolved in `settings` | The server runs from `backend/` and notebooks from `backend/notebooks/`; a validator makes the checkpoint path absolute so both see the same database |
+| 2026-08-29 | Server runs via `python main.py`, not a uvicorn CLI invocation | Host, port and reload come from `.env` like everything else instead of being hardcoded in a Makefile |
+| 2026-08-29 | Routes are sync, not async | `SqliteSaver` has no async path; FastAPI runs sync routes in a threadpool. Revisit with `AsyncSqliteSaver` when the graph does real parallel IO |
+| 2026-08-29 | `gemini-2.5-flash` as the default model | `gemini-flash-latest` returns content blocks with thinking signatures instead of plain text, which complicates every consumer |
 
 ## 14. Open questions
 
