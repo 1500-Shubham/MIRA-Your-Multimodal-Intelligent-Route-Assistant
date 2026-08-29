@@ -1,0 +1,23 @@
+fastapi
+uvicorn[standard]
+
+langgraph
+langgraph-checkpoint-sqlite
+langchain
+langchain-google-genai
+langchain-mcp-adapters
+mcp
+
+google-genai
+pydantic
+pydantic-settings
+python-dotenv
+httpx
+
+reportlab
+langsmith
+
+# dev
+pytest
+ipykernel
+jupyter
