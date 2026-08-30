@@ -1,14 +1,22 @@
-# Local export tools the export node can reach for. PDF today, more formats later.
+# Local tools the model calls directly. PDF today, more formats later.
 import re
 from datetime import datetime, timezone
+from typing import Annotated
 
+from langchain_core.messages import ToolMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import InjectedToolCallId, tool
+from langgraph.prebuilt import InjectedState
+from langgraph.types import Command
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+from agents.graph.state import Itinerary
 from config.settings import settings
+from utils.helpers import booking_links
 
 ARTIFACTS = settings.mira_checkpoint_db.parent / "artifacts"
 
@@ -40,6 +48,8 @@ def _leg_rows(day, styles) -> Table | None:
         route = f"{leg.origin} to {leg.destination}"
         if leg.operator:
             route += f"<br/>{leg.operator}" + (f" {leg.reference}" if leg.reference else "")
+        if leg.booking_url:
+            route += f'<br/><link href="{leg.booking_url}" color="#3b4ea8">book this flight</link>'
         rows.append([leg.mode, Paragraph(route, styles["cell"]), times, duration, _money(leg.cost_inr)])
 
     table = Table(rows, colWidths=[18 * mm, 62 * mm, 32 * mm, 34 * mm, 28 * mm])
@@ -54,8 +64,7 @@ def _leg_rows(day, styles) -> Table | None:
     return table
 
 
-def itinerary_to_pdf(plan, thread_id: str) -> dict:
-    """Render a structured Itinerary to a PDF and return where it was written."""
+def render_pdf(plan: Itinerary, thread_id: str) -> dict:
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9_-]+", "-", thread_id)[:60]
     path = ARTIFACTS / f"{safe}-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}.pdf"
@@ -91,8 +100,49 @@ def itinerary_to_pdf(plan, thread_id: str) -> dict:
     for note in plan.notes:
         story.append(Paragraph(f"&bull; {note}", styles["body"]))
 
+    links = booking_links(plan)
+    if links:
+        story += [Spacer(1, 6 * mm), Paragraph("Book these yourself", styles["day"]),
+                  Paragraph("MIRA does not book. These open the operator's own page.", styles["sub"]),
+                  Spacer(1, 2 * mm)]
+        for label, url in links:
+            story.append(Paragraph(f'{label}<br/><link href="{url}" color="#3b4ea8">{url}</link>', styles["body"]))
+            story.append(Spacer(1, 2 * mm))
+
     SimpleDocTemplate(str(path), pagesize=A4, title=plan.title,
                       leftMargin=18 * mm, rightMargin=18 * mm,
                       topMargin=18 * mm, bottomMargin=18 * mm).build(story)
 
     return {"file": path.name, "path": str(path), "bytes": path.stat().st_size}
+
+
+# state, config and the call id are injected by LangGraph, so the model calls this with no arguments
+@tool
+def export_itinerary_pdf(
+    state: Annotated[dict, InjectedState],
+    config: RunnableConfig,
+    tool_call_id: Annotated[str, InjectedToolCallId],
+) -> Command:
+    """Export the itinerary already agreed in this conversation to a PDF the traveller can keep.
+
+    Call this only when the traveller asks for a PDF, a file, a download or something to print.
+    There must already be an itinerary in this conversation - it exports that one and cannot
+    invent a plan. Returns the filename, which the traveller downloads from /artifacts/{filename}.
+    """
+    stored = state.get("itinerary")
+    if not isinstance(stored, dict) or not stored.get("days"):
+        return Command(update={"messages": [ToolMessage(
+            "There is no itinerary to export yet. Build the plan first, then ask again.",
+            tool_call_id=tool_call_id)]})
+
+    thread_id = config.get("configurable", {}).get("thread_id", "mira")
+    artifact = render_pdf(Itinerary.model_validate(stored), thread_id)
+
+    # returning a Command lets the tool write artifact into state, not just reply with text
+    return Command(update={
+        "artifact": artifact,
+        "messages": [ToolMessage(
+            f"Exported to {artifact['file']} ({artifact['bytes']} bytes). "
+            f"Download it from /artifacts/{artifact['file']}",
+            tool_call_id=tool_call_id)],
+    })

@@ -48,6 +48,7 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 ## Conventions
 
 - Async everywhere for IO - tools, routes, MCP calls, checkpointer. The graph is compiled once in the FastAPI lifespan and reached via `request.app.state.graph`; never build it at import.
+- Any prompt reasoning about dates carries `<<TODAY>>` and goes through `stamp_today()` - the model has no clock and will plan for a past year.
 - Prompts live in `agents/prompts.py`, never inline in a node. Prepend the system message at invoke time rather than writing it into state.
 - Money as integer paise, never floats. Datetimes timezone-aware.
 - State keys written by parallel branches need a reducer, or the run fails at runtime.

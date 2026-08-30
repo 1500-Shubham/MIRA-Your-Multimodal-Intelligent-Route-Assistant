@@ -1,0 +1,46 @@
+meta {
+  name: 14 Flight legs carry a booking link
+  type: http
+  seq: 15
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Plan a 4 day trip from Bangalore to Srinagar flying out 25 September 2026 and back on 28 September, 2 adults in INR. Include where to stay.",
+    "thread_id": "{{booking}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("booking", "booking-" + Date.now());
+}
+
+docs {
+  MIRA does not book. Kiwi returns a bookingUrl per itinerary and it is carried onto
+  every flight leg, so the traveller can complete the purchase themselves.
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("flight legs came back with a booking link", function() {
+    const flights = res.getBody().itinerary.days.flatMap(d => d.legs).filter(l => l.mode === "flight");
+    expect(flights.length).to.be.above(0);
+    flights.forEach(l => {
+      expect(l.booking_url).to.be.a("string");
+      expect(l.booking_url).to.match(/^https:\/\//);
+    });
+  });
+
+  test("the link is surfaced in the reply, not only in the data", function() {
+    expect(res.getBody().reply).to.match(/Book these yourself/i);
+  });
+}

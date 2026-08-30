@@ -1,7 +1,6 @@
-# Chat graph - gather over MCP tools, plan, ask the traveller, rework or export.
+# Chat graph - gather over tools, plan when ready, ask the traveller, rework or finish.
 import asyncio
 import logging
-import re
 from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -13,10 +12,18 @@ from pydantic import BaseModel, Field
 
 from agents.graph.state import ApprovalRequest, ChatState, Itinerary
 from agents.prompts import APPROVAL_QUESTION, CHAT_SYSTEM_PROMPT, ITINERARY_SYSTEM_PROMPT
-from agents.tools.export_tools import itinerary_to_pdf
+from agents.tools.export_tools import export_itinerary_pdf
 from agents.tools.mcp_client import get_mcp_tools
 from config.settings import settings
-from utils.helpers import as_itinerary, normalise_itinerary, render_itinerary, text_of, turn_used_tools
+from utils.helpers import (
+    as_itinerary,
+    normalise_itinerary,
+    render_itinerary,
+    stamp_today,
+    text_of,
+    transcript,
+    turn_used_tools,
+)
 
 llm = ChatGoogleGenerativeAI(model=settings.mira_chat_model, temperature=0.3)
 
@@ -24,26 +31,31 @@ log = logging.getLogger(__name__)
 EMPTY_RETRIES = 3
 MAX_REVISIONS = 3
 
-# cheap and deterministic - an export ask is unambiguous enough not to need a model call
-EXPORT_WORDS = re.compile(r"\b(pdf|export|download|booklet|print)\b", re.I)
 
-
-class TripIntent(BaseModel):
-    wants_itinerary: bool = Field(
-        description="True only if the user asked to plan or organise a journey spanning at least one day, "
-        "rather than making a single lookup such as one fare, one distance or one weather check."
+class PlanReadiness(BaseModel):
+    wants_plan: bool = Field(
+        description="True only if the traveller has asked for a trip to be planned or organised, rather than "
+        "chatting, asking a background question, or making a single lookup such as one fare or one distance."
     )
+    origin_known: bool = Field(description="Where the traveller is starting from has been named")
+    destination_known: bool = Field(description="A specific destination has been named")
+    dates_known: bool = Field(description="Travel dates or a clearly dated period have been given")
+    travellers_known: bool = Field(description="How many people are travelling has been given")
+    missing: list[str] = Field(default_factory=list, description="What still needs asking before a plan is possible")
+
+
+READINESS_INSTRUCTION = (
+    "You are deciding whether MIRA has enough to write a day-by-day travel plan. "
+    "Read the conversation. Only say wants_plan when the traveller asked for a plan or itinerary, "
+    "not when they are still describing an idea, asking a question, or making a single lookup."
+)
 
 
 class ApprovalDecision(BaseModel):
-    decision: Literal["accept", "revise", "export"] = Field(
-        description="accept when the traveller is happy, revise when they want the plan changed, "
-        "export when they asked for a PDF or a file."
+    decision: Literal["accept", "revise", "other"] = Field(
+        description="accept when the traveller is happy with the plan, revise when they want it changed, "
+        "other for anything else such as asking for a PDF or a follow-up question."
     )
-
-
-def _last_human(messages: list) -> str:
-    return next((text_of(m.content) for m in reversed(messages) if m.type == "human"), "")
 
 
 async def _classify(schema, instruction: str, text: str, fallback):
@@ -57,7 +69,7 @@ async def _classify(schema, instruction: str, text: str, fallback):
 
 
 async def build_chat_graph(checkpointer):
-    tools = await get_mcp_tools()
+    tools = [*await get_mcp_tools(), export_itinerary_pdf]
     llm_with_tools = llm.bind_tools(tools)
 
     async def _ask(model, messages: list) -> AIMessage:
@@ -81,18 +93,29 @@ async def build_chat_graph(checkpointer):
             await asyncio.sleep(0.5 * (attempt + 1))
         raise RuntimeError(f"structured output for {schema.__name__} failed {EMPTY_RETRIES} times")
 
-    # prepended per call rather than stored in state, so history stays clean and the prompt can change
+    # the system prompt is prepended per call, so history stays clean and the prompt can change
     async def chat_node(state: ChatState) -> dict:
-        return {"messages": [await _ask(llm_with_tools, [SystemMessage(content=CHAT_SYSTEM_PROMPT), *state["messages"]])]}
+        system = SystemMessage(content=stamp_today(CHAT_SYSTEM_PROMPT))
+        return {"messages": [await _ask(llm_with_tools, [system, *state["messages"]])]}
 
     # structured on purpose - the plan is data, and the prose the traveller reads is rendered from it
     async def itinerary_node(state: ChatState) -> dict:
-        plan = await _ask_structured(Itinerary, [*state["messages"], HumanMessage(content=ITINERARY_SYSTEM_PROMPT)])
-        plan = normalise_itinerary(plan)
+        used = state.get("revisions") or 0
+        reworking = bool(as_itinerary(state.get("itinerary")))
+
+        if reworking and used >= MAX_REVISIONS:
+            note = AIMessage(content=(
+                f"I have already reworked this plan {MAX_REVISIONS} times, which is the limit. "
+                "The current plan stands. I can still export it as a PDF if that helps."))
+            return {"messages": [note], "decision": "limit"}
+
+        instruction = HumanMessage(content=stamp_today(ITINERARY_SYSTEM_PROMPT))
+        plan = normalise_itinerary(await _ask_structured(Itinerary, [*state["messages"], instruction]))
         return {
             "messages": [AIMessage(content=render_itinerary(plan))],
             "itinerary": plan.model_dump(),
-            "decision": None,
+            "revisions": used + 1 if reworking else used,
+            "decision": "planned",
         }
 
     # pauses the graph and hands the plan back to the traveller
@@ -109,66 +132,55 @@ async def build_chat_graph(checkpointer):
         verdict = await _classify(ApprovalDecision, "Classify the traveller's reply to a proposed itinerary.",
                                   answer, ApprovalDecision(decision="accept"))
 
-        if verdict.decision == "revise" and used >= MAX_REVISIONS:
-            note = AIMessage(content=(
-                f"I have already reworked this plan {MAX_REVISIONS} times, which is the limit. "
-                "The current plan stands. I can still export it as a PDF if that helps."))
-            return {"decision": "limit", "messages": [note]}
+        if verdict.decision == "accept":
+            return {"decision": "accept"}
 
-        if verdict.decision == "revise":
-            # the traveller's words go in as a human turn so chat_node reworks against them
-            return {"decision": "revise", "revisions": used + 1, "messages": [HumanMessage(content=answer)]}
-
-        return {"decision": verdict.decision}
-
-    # holds the export tools - PDF today, more formats later
-    async def export_node(state: ChatState, config) -> dict:
-        stored = as_itinerary(state.get("itinerary"))
-        if not stored:
-            return {"messages": [AIMessage(content="There is no itinerary to export yet.")]}
-
-        thread_id = config["configurable"]["thread_id"]
-        plan = Itinerary.model_validate(stored)
-        artifact = await asyncio.to_thread(itinerary_to_pdf, plan, thread_id)
-        note = AIMessage(content=f"Exported the plan to {artifact['file']} ({artifact['bytes']} bytes).")
-        return {"artifact": artifact, "messages": [note]}
+        # revise and anything else both go back to chat_node, which decides what the words actually want
+        return {"decision": verdict.decision, "messages": [HumanMessage(content=answer)]}
 
     async def route_after_chat(state: ChatState) -> str:
         if getattr(state["messages"][-1], "tool_calls", None):
             return "tools"
-        # an export ask on a thread that already has a plan skips straight to the file
-        if state.get("itinerary") and EXPORT_WORDS.search(_last_human(state["messages"])):
-            return "export"
-        # mid-rework: the traveller already asked for changes, so re-plan whether or not a tool was needed
-        if state.get("decision") == "revise":
+
+        decision = state.get("decision")
+        # the traveller asked for changes, so re-plan whether or not a fresh tool call was needed
+        if decision == "revise":
             return "itinerary"
-        # a turn that touched no travel tool has nothing to build a plan from
+        # anything already answered - a PDF export, a follow-up question - ends the turn
+        if decision in ("accept", "limit", "other"):
+            return END
+        # a turn that touched no travel tool has nothing to plan from
         if not turn_used_tools(state["messages"]):
             return END
-        intent = await _classify(TripIntent, "Classify the traveller's request.",
-                                 _last_human(state["messages"]), TripIntent(wants_itinerary=False))
-        return "itinerary" if intent.wants_itinerary else END
+
+        ready = await _classify(PlanReadiness, READINESS_INSTRUCTION, transcript(state["messages"]),
+                                PlanReadiness(wants_plan=False, origin_known=False, destination_known=False,
+                                              dates_known=False, travellers_known=False))
+        # planning on partial information is what produced plans for dates nobody asked for
+        if ready.wants_plan and ready.origin_known and ready.destination_known and ready.dates_known:
+            return "itinerary"
+        return END
+
+    def route_after_itinerary(state: ChatState) -> str:
+        plan = as_itinerary(state.get("itinerary"))
+        # a refusal, an empty plan, or a spent revision budget has nothing to approve
+        if state.get("decision") == "limit" or not plan or not plan.get("days"):
+            return END
+        return "approval"
 
     def route_after_approval(state: ChatState) -> str:
-        decision = state.get("decision")
-        if decision == "revise":
-            return "chat_node"
-        if decision == "export":
-            return "export"
-        return END
+        return END if state.get("decision") == "accept" else "chat_node"
 
     builder = StateGraph(ChatState)
     builder.add_node("chat_node", chat_node)
     builder.add_node("tools", ToolNode(tools))
     builder.add_node("itinerary", itinerary_node)
     builder.add_node("approval", approval_node)
-    builder.add_node("export", export_node)
 
     builder.add_edge(START, "chat_node")
-    builder.add_conditional_edges("chat_node", route_after_chat, ["tools", "itinerary", "export", END])
+    builder.add_conditional_edges("chat_node", route_after_chat, ["tools", "itinerary", END])
     builder.add_edge("tools", "chat_node")
-    builder.add_edge("itinerary", "approval")
-    builder.add_conditional_edges("approval", route_after_approval, ["chat_node", "export", END])
-    builder.add_edge("export", END)
+    builder.add_conditional_edges("itinerary", route_after_itinerary, ["approval", END])
+    builder.add_conditional_edges("approval", route_after_approval, ["chat_node", END])
 
     return builder.compile(checkpointer=checkpointer)

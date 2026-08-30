@@ -115,7 +115,8 @@ async def chat(request: Request, body: ChatRequest) -> ChatResponse:
     offset = len(before.values.get("messages", []))
 
     # if the thread is parked at the approval gate, this message is the answer to it
-    payload = Command(resume=body.message) if _pending(before) else {"messages": [HumanMessage(content=body.message)]}
+    payload = (Command(resume=body.message) if _pending(before)
+               else {"messages": [HumanMessage(content=body.message)], "decision": None})
     result = await graph.ainvoke(payload, config=config)
 
     after = await graph.aget_state(config)

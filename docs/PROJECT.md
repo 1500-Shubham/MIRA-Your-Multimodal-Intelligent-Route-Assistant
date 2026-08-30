@@ -53,7 +53,9 @@ LangGraph graph    backend/agents/graph/trip_graph.py
   |
   +-- chat_node  <-> tools        ReAct loop over flights, maps, weather, stays
   +-- route_after_chat           tools | itinerary | export | END
+  |                               plans only when PlanReadiness has destination + dates + an explicit ask
   +-- itinerary                  structured Itinerary via with_structured_output, no tools bound
+  +-- route_after_itinerary      approval | END - an empty plan is never parked for approval
   +-- approval                   interrupt() - the traveller accepts, reworks or exports
   +-- route_after_approval       chat_node (rework, capped at 3) | export | END
   +-- export                     PDF today, more formats later
@@ -86,7 +88,7 @@ The typed payloads live beside it in `agents/graph/state.py`, because they cross
 | --- | --- |
 | `Itinerary` | `title`, `travellers`, `days`, `total_travel_hours`, `total_transport_cost_inr`, `notes` |
 | `DayPlan` | `day`, `date`, `summary`, `legs`, `stay`, `activities`, `weather`, `travel_hours` |
-| `TravelLeg` | `mode`, `origin`, `destination`, `depart`, `arrive`, `duration_hours`, `distance_km`, `cost_inr`, `operator`, `reference`, `booking_url` |
+| `TravelLeg` | `mode`, `origin`, `destination`, `depart`, `arrive`, `duration_hours`, `distance_km`, `cost_inr`, `operator`, `reference`, `booking_url` - Kiwi's own booking link, carried through to the reply and the PDF |
 | `Stay` | `name`, `kind`, `area`, `price_inr_per_night`, `note` |
 | `ApprovalRequest` | the interrupt body - `question`, `itinerary`, `revisions_used`, `revisions_left` |
 | `Artifact` | `file`, `path`, `bytes` |
@@ -170,7 +172,7 @@ Four of the seven run with **zero credentials**, which is what keeps the offline
 
 **Amadeus Self-Service is dead.** Announced 9 February 2026, decommissioned 17 July 2026, keys disabled. Only Enterprise keeps access, and Kiwi's Tequila API is invitation-only. Every guide still recommending either is out of date.
 
-**Booking stays a handoff, not a transaction.** Ticketing needs IATA accreditation or IRCTC B2B registration. Kiwi's `bookingUrl` fits exactly: MIRA recommends, the human approves, the link hands off the purchase.
+**Booking stays a handoff, not a transaction.** Ticketing needs IATA accreditation or IRCTC B2B registration, so MIRA never buys anything. Kiwi returns a `bookingUrl` per itinerary; it lands on `TravelLeg.booking_url`, appears under each leg in the reply, and gets its own "Book these yourself" section in the PDF as a clickable link. A return trip booked as one Kiwi itinerary shares one link across both legs, so `booking_links` in `utils/helpers.py` deduplicates before rendering. The traveller completes the purchase on the operator's own page.
 
 ## 10. Multimodal output
 
@@ -337,6 +339,11 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | The graph is built once in the FastAPI lifespan, not at import | Loading MCP tools is an await, and `AsyncSqliteSaver` owns a connection that must be closed on shutdown. Routes reach it through `request.app.state.graph` |
 | 2026-08-29 | Bruno splits into `Tools` behaviour tests and one `Chat` conversation request | The two have opposite needs: behaviour tests want a fresh thread each time and strict assertions, conversation wants a sticky thread and no assertions getting in the way |
 | 2026-08-29 | Bruno assertions check that the model gathered, not which exact tools it used | Tool choice is non-deterministic. A run that skipped `find_stays` on an explicit "include where to stay" failed a strict assertion - the useful signal is a missing piece in the plan, which belongs to validation, not to a flaky test |
+| 2026-08-30 | Every prompt that reasons about dates is stamped with today's date | The model has no clock. Asked for "15 December" it searched 15 December 2024, then produced a "plan" whose only content was a refusal that the date was in the past. `stamp_today` fills `<<TODAY>>` at call time, and the prompt says a bare date means the next time that date occurs |
+| 2026-08-30 | The plan gate reads the conversation, not one message, and demands destination plus dates | Classifying a single message treated "I am thinking about a trip to Manali" as a planning request, so MIRA planned on nothing and then read every follow-up detail as a revision, burning the cap. `PlanReadiness` reads the recent transcript and holds until the traveller has actually asked and the basics are known |
+| 2026-08-30 | Requirement gathering is scoped to planning, never to lookups | The first version of that rule made "name three places to stay in Manali" ask for travel dates instead of calling `find_stays`. Direct questions are answered with tools; only a full trip plan waits for the basics |
+| 2026-08-30 | An empty or refusing plan routes past approval | The refusal above still parked the thread at the approval gate, asking the traveller to approve a plan with no days in it |
+| 2026-08-30 | Booking links are carried through to the reply and the PDF, deduplicated | The whole plan is useless if the traveller cannot act on it. MIRA cannot ticket, so the nearest useful thing is handing over the operator's own link. One Kiwi itinerary covers both directions of a return trip, so the same URL on two legs is listed once |
 | 2026-08-30 | Itinerary totals are recomputed in code, never taken from the model | A run filled every day's `travel_hours` correctly but left `total_travel_hours` at 0, so the plan claimed no travel across 7.8 hours of driving. Structured output made it detectable; `normalise_itinerary` makes it impossible |
 | 2026-08-30 | The itinerary node uses `with_structured_output(Itinerary)`, not prose | Prose varied 457 to 1091 characters across identical requests and had to be regex-parsed for the PDF. The structured call returned an identical 3-day, 2-leg plan on 3 of 3 probes. It also gives the validation node real numbers instead of text to grep |
 | 2026-08-30 | Prose and PDF are rendered from the structured plan, never parsed back out | One direction only. The old PDF builder guessed headings from markdown shape, which breaks the moment the model formats differently |

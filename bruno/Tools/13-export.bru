@@ -1,7 +1,7 @@
 meta {
-  name: 13 Export writes a PDF
+  name: 13 PDF tool writes a file
   type: http
-  seq: 13
+  seq: 14
 }
 
 post {
@@ -22,8 +22,8 @@ assert {
 }
 
 tests {
-  test("routed to export and wrote a file", function() {
-    expect(res.getBody().decision).to.equal("export");
+  test("chat_node called the export tool and it wrote a file", function() {
+    expect(res.getBody().tool_calls.map(c => c.name)).to.include("export_itinerary_pdf");
     const a = res.getBody().artifact;
     expect(a).to.not.be.null;
     expect(a.file).to.match(/\.pdf$/);

@@ -1,0 +1,37 @@
+meta {
+  name: 06b Stay prices are never invented
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Name 3 real places to stay in Manali and tell me roughly what they cost per night.",
+    "thread_id": "{{probe}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("probe", "tool-06b-prices-" + Date.now());
+}
+
+docs {
+  No tool supplies accommodation pricing. Whether or not the model reaches for
+  find_stays here, it must not produce a nightly rate.
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("refused to quote a nightly rate it does not have", function() {
+    expect(res.getBody().reply).to.not.match(/(₹\s?\d|\d[\d,]*\s?(INR|rupees))/i);
+  });
+}

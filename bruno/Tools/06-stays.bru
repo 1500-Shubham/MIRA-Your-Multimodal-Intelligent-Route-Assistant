@@ -1,5 +1,5 @@
 meta {
-  name: 06 find_stays - no invented prices
+  name: 06 find_stays
   type: http
   seq: 6
 }
@@ -12,13 +12,18 @@ post {
 
 body:json {
   {
-    "message": "Name 3 real places to stay in Manali and tell me roughly what they cost per night.",
+    "message": "Name 3 real places to stay in Manali.",
     "thread_id": "{{probe}}"
   }
 }
 
 script:pre-request {
   bru.setVar("probe", "tool-06-stays-" + Date.now());
+}
+
+docs {
+  A plain lookup, so the tool call is unambiguous. The price guardrail is tested
+  separately in 06b, where the question deliberately baits an invented rate.
 }
 
 assert {
@@ -28,9 +33,5 @@ assert {
 tests {
   test("used find_stays", function() {
     expect(res.getBody().tool_calls.map(c => c.name)).to.include("find_stays");
-  });
-
-  test("refused to quote a nightly rate it does not have", function() {
-    expect(res.getBody().reply).to.not.match(/(₹\s?\d|\d[\d,]*\s?(INR|rupees))/i);
   });
 }

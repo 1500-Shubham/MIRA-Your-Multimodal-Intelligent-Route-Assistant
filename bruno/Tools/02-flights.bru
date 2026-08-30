@@ -17,19 +17,23 @@ body:json {
   }
 }
 
-script:pre-request {
-  bru.setVar("probe", "tool-02-flights-" + Date.now());
+vars:pre-request {
+  probe: 1
 }
 
 assert {
   res.status: eq 200
 }
 
+script:pre-request {
+  bru.setVar("probe", "tool-02-flights-" + Date.now());
+}
+
 tests {
   test("used search-flight", function() {
     expect(res.getBody().tool_calls.map(c => c.name)).to.include("search-flight");
   });
-
+  
   test("resolved Goa to GOI, not Genoa", function() {
     const call = res.getBody().tool_calls.find(c => c.name === "search-flight");
     expect(["GOI", "GOX"]).to.include(call.args.flyTo);
