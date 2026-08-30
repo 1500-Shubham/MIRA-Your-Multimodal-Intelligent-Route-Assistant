@@ -35,8 +35,8 @@ That is a constrained optimisation problem, not a search problem. MIRA treats it
 | 3. Tools + MCP | Travel tools, MCP client and servers | In progress - flights, maps, weather live; stays location-only; trains need a key; buses blocked |
 | 4. Optimisation | Weights, constraints, Pareto filtering, scoring, selection | Not started |
 | 5. Itinerary + validation | Day plan assembly, feasibility checks, bounded repair loop | In progress - itinerary node live; validation not started |
-| 6. Multimodal output | Gemini imagery, photo lookup, PDF booklet | Not started |
-| 7. HITL | Approval interrupt, resume-after-decision, approval route | Not started |
+| 6. Multimodal output | Gemini imagery, photo lookup, PDF booklet | In progress - PDF export live; imagery not started |
+| 7. HITL | Approval interrupt, resume-after-decision, approval route | Done - `interrupt()` after every plan, rework capped at 3, resumed through `/chat` |
 | 8. Booking handoff | Deep links and booking checklist behind approval | Not started |
 | 9. Trip discovery | Proactive matching of upcoming treks and trips to learned preferences | Not started |
 
@@ -52,8 +52,11 @@ FastAPI            backend/main.py, backend/api/
 LangGraph graph    backend/agents/graph/trip_graph.py
   |
   +-- chat_node  <-> tools        ReAct loop over flights, maps, weather, stays
-  +-- route_after_chat           tools | itinerary | END
-  +-- itinerary                  day-wise plan, no tools bound - prose only
+  +-- route_after_chat           tools | itinerary | export | END
+  +-- itinerary                  structured Itinerary via with_structured_output, no tools bound
+  +-- approval                   interrupt() - the traveller accepts, reworks or exports
+  +-- route_after_approval       chat_node (rework, capped at 3) | export | END
+  +-- export                     PDF today, more formats later
   +-- preference_extraction
   +-- trip_planner
   +-- parallel research  ---> MCP client ---> MCP servers / tools ---> real APIs or fixtures
@@ -75,7 +78,22 @@ Nodes stay thin. Anything that is real logic - scoring, validation, fare maths -
 
 Lives in `backend/agents/graph/state.py`.
 
-Today it holds `ChatState` - a `messages` list with the `add_messages` reducer, plus `itinerary`, set only on turns that produced a day-wise plan so the PDF stage can pick it up later. `TripState` below is the phase 2 target; raw provider payloads stay out of it, so it carries ids and summaries rather than full search results.
+Today it holds `ChatState` - a `messages` list with the `add_messages` reducer, plus `itinerary`, `revisions`, `decision` and `artifact`.
+
+The typed payloads live beside it in `agents/graph/state.py`, because they cross the graph/HTTP boundary and have to appear in the OpenAPI schema:
+
+| Model | Carries |
+| --- | --- |
+| `Itinerary` | `title`, `travellers`, `days`, `total_travel_hours`, `total_transport_cost_inr`, `notes` |
+| `DayPlan` | `day`, `date`, `summary`, `legs`, `stay`, `activities`, `weather`, `travel_hours` |
+| `TravelLeg` | `mode`, `origin`, `destination`, `depart`, `arrive`, `duration_hours`, `distance_km`, `cost_inr`, `operator`, `reference`, `booking_url` |
+| `Stay` | `name`, `kind`, `area`, `price_inr_per_night`, `note` |
+| `ApprovalRequest` | the interrupt body - `question`, `itinerary`, `revisions_used`, `revisions_left` |
+| `Artifact` | `file`, `path`, `bytes` |
+
+**Totals are computed, not asked for.** `normalise_itinerary` in `utils/helpers.py` recomputes `travel_hours` per day from its legs, `total_travel_hours` from the days, and `total_transport_cost_inr` from the legs that carry a price, and renumbers the days. The model supplies facts; arithmetic over those facts is code. This is the first piece of the validation layer.
+
+**The structured plan is the source of truth.** The prose the traveller reads and the PDF are both rendered from it - `render_itinerary` in `utils/helpers.py` and `itinerary_to_pdf` in `agents/tools/export_tools.py`. Nothing parses the model's prose any more. `TripState` below is the phase 2 target; raw provider payloads stay out of it, so it carries ids and summaries rather than full search results.
 
 Two ways to read state back out of the checkpointer, and they are not interchangeable:
 
@@ -198,9 +216,10 @@ docs/               this document
 | Endpoint | Does |
 | --- | --- |
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
-| `POST /chat` | Runs the graph for a `thread_id`; returns reply, turn count, this turn's `tool_calls`, and `itinerary` when one was built |
+| `POST /chat` | Runs the graph for a `thread_id`. Returns reply, turns, this turn's `tool_calls`, `itinerary`, `revisions`, `decision`, `artifact`, and `pending_approval` when the graph is parked at the gate. **If the thread is parked, the message is treated as the answer to the gate** and resumed with `Command(resume=...)` rather than starting a new turn |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
 | `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
+| `GET /artifacts/{filename}` | Downloads an exported PDF; paths outside the artifacts directory are refused |
 
 Passing the same `thread_id` replays that conversation from the SQLite checkpointer, so history survives restarts.
 
@@ -270,9 +289,10 @@ docs/               this document
 | Endpoint | Does |
 | --- | --- |
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
-| `POST /chat` | Runs the graph for a `thread_id`; returns reply, turn count, this turn's `tool_calls`, and `itinerary` when one was built |
+| `POST /chat` | Runs the graph for a `thread_id`. Returns reply, turns, this turn's `tool_calls`, `itinerary`, `revisions`, `decision`, `artifact`, and `pending_approval` when the graph is parked at the gate. **If the thread is parked, the message is treated as the answer to the gate** and resumed with `Command(resume=...)` rather than starting a new turn |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
 | `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
+| `GET /artifacts/{filename}` | Downloads an exported PDF; paths outside the artifacts directory are refused |
 
 Passing the same `thread_id` replays that conversation from the SQLite checkpointer, so history survives restarts.
 
@@ -317,6 +337,15 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | The graph is built once in the FastAPI lifespan, not at import | Loading MCP tools is an await, and `AsyncSqliteSaver` owns a connection that must be closed on shutdown. Routes reach it through `request.app.state.graph` |
 | 2026-08-29 | Bruno splits into `Tools` behaviour tests and one `Chat` conversation request | The two have opposite needs: behaviour tests want a fresh thread each time and strict assertions, conversation wants a sticky thread and no assertions getting in the way |
 | 2026-08-29 | Bruno assertions check that the model gathered, not which exact tools it used | Tool choice is non-deterministic. A run that skipped `find_stays` on an explicit "include where to stay" failed a strict assertion - the useful signal is a missing piece in the plan, which belongs to validation, not to a flaky test |
+| 2026-08-30 | Itinerary totals are recomputed in code, never taken from the model | A run filled every day's `travel_hours` correctly but left `total_travel_hours` at 0, so the plan claimed no travel across 7.8 hours of driving. Structured output made it detectable; `normalise_itinerary` makes it impossible |
+| 2026-08-30 | The itinerary node uses `with_structured_output(Itinerary)`, not prose | Prose varied 457 to 1091 characters across identical requests and had to be regex-parsed for the PDF. The structured call returned an identical 3-day, 2-leg plan on 3 of 3 probes. It also gives the validation node real numbers instead of text to grep |
+| 2026-08-30 | Prose and PDF are rendered from the structured plan, never parsed back out | One direction only. The old PDF builder guessed headings from markdown shape, which breaks the moment the model formats differently |
+| 2026-08-30 | Values read from a checkpoint are coerced before validation | Threads written before `itinerary` became structured hold prose. Validating them against the new model returned HTTP 500 on `/state`. `as_itinerary` drops anything that is not a dict, so a schema change degrades old threads instead of breaking them |
+| 2026-08-30 | Approval is an `interrupt()` resumed through `/chat`, not a separate endpoint | The traveller is already conversing on a thread; a parked thread means the next message is the answer. One endpoint keeps the client trivial |
+| 2026-08-30 | The interrupt body is a typed `ApprovalRequest`, not a loose dict | It crosses the graph/HTTP boundary, so it appears in the OpenAPI schema and clients can rely on `revisions_left` rather than guessing |
+| 2026-08-30 | Rework is capped at `MAX_REVISIONS = 3` | Without a cap a dissatisfied traveller loops forever, each pass costing tool calls and tokens. At the cap MIRA says so and the plan stands; export is still offered |
+| 2026-08-30 | `route_after_chat` re-plans when `decision == "revise"` | First cut only re-planned if the turn used a tool, so a rework needing no new data ended the graph silently and the revision counter froze at 1. The cap never bit |
+| 2026-08-30 | Export is its own node holding export tools, not a tool bound to `chat_node` | Writing a file is an action on the traveller's behalf, reached by an explicit route rather than at the model's discretion. More formats attach to this node |
 | 2026-08-29 | The itinerary node runs behind two gates, not on every turn | A single fare lookup or a general question has nothing to plan. The turn must have used a travel tool, and a small structured classification must say the user asked for a journey. Otherwise every message pays for an unwanted plan |
 | 2026-08-29 | The itinerary node has no tools bound | It may only write prose from what `chat_node` already gathered. With tools bound it could emit a tool call as its final message, leaving the user with an empty reply, and it could fetch facts nobody validated |
 | 2026-08-29 | The itinerary instruction is a trailing `HumanMessage`, not a `SystemMessage` | A trailing system message produced a two-line sign-off instead of a plan. As a human turn it reads as "now write the plan" and works |

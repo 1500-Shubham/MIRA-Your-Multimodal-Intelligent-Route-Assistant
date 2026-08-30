@@ -33,10 +33,30 @@ tests {
     expect(names).to.include("road_route");
   });
 
-  test("produced a day-wise plan", function() {
+  test("produced a structured 3 day plan", function() {
     const plan = res.getBody().itinerary;
-    expect(plan).to.be.a("string");
-    expect(plan).to.match(/Day 1/i);
-    expect(plan).to.match(/Day 3/i);
+    expect(plan).to.not.be.null;
+    expect(plan.days).to.have.lengthOf(3);
+    expect(plan.days.map(d => d.day)).to.eql([1, 2, 3]);
+    expect(plan.travellers).to.equal(2);
+  });
+
+  test("day totals add up to the stated total", function() {
+    const plan = res.getBody().itinerary;
+    const summed = plan.days.reduce((n, d) => n + (d.travel_hours || 0), 0);
+    expect(Math.abs(summed - plan.total_travel_hours)).to.be.below(0.05);
+  });
+
+  test("every leg carries a real distance or duration", function() {
+    const legs = res.getBody().itinerary.days.flatMap(d => d.legs);
+    expect(legs.length).to.be.above(0);
+    legs.forEach(l => {
+      expect(l.duration_hours !== null || l.distance_km !== null).to.equal(true);
+    });
+  });
+
+  test("stay prices stay null - no tool supplies them", function() {
+    const stays = res.getBody().itinerary.days.map(d => d.stay).filter(Boolean);
+    stays.forEach(s => expect(s.price_inr_per_night).to.equal(null));
   });
 }

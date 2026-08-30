@@ -10,7 +10,7 @@ backend/
   config/           settings and logging - only what is genuinely global
   api/              routes
   agents/
-    graph/          state and the LangGraph graphs
+    graph/          state, typed boundary payloads, and the LangGraph graphs
     tools/          tools the model calls, plus MCP client wiring
     rag/            retrieval over destination knowledge
   utils/            small pure helpers
@@ -58,6 +58,11 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 - A new MCP server goes in `MCP_SERVERS`; anything with an outward side effect goes in `EXCLUDED_TOOLS` so the model cannot call it.
 - With tools bound, Gemini returns content blocks, not a string - always pass message content through `text_of()` from `utils/helpers.py` before returning it.
 - A node that only writes prose gets no tools bound. If it can emit a tool call as its last message, the user gets an empty reply.
+- Anything crossing the graph/HTTP boundary is a pydantic model in `agents/graph/state.py`, never a loose dict - it has to appear in the OpenAPI schema.
+- Never ask the model for a number that can be derived from numbers it already gave you. Totals, sums and counts are computed in `utils/helpers.py`.
+- When the model must produce data rather than conversation, use `with_structured_output`. Prose that later gets parsed is a bug waiting to happen; render prose from the structure, never the reverse.
+- State read back from a checkpoint may predate the current schema. Coerce before validating, so a schema change degrades old threads rather than returning 500.
+- Actions taken on the traveller's behalf - writing files, and later booking - live in their own node behind an explicit route, never as a tool the model may call at will.
 - Gemini intermittently returns empty candidates. Any node calling the model goes through the retry helper, never a bare `ainvoke`.
 
 ## Commands

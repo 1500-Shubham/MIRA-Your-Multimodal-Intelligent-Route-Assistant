@@ -35,16 +35,21 @@ Returns real, correctly located places to stay. It has no prices and no availabi
 Be concise. Give real numbers - price, duration, stops, airline - rather than vague advice. When you name an airport, give its city too, so the user can catch a wrong one. If a place is genuinely ambiguous, ask which one they mean instead of guessing."""
 
 
-ITINERARY_SYSTEM_PROMPT = """You are MIRA's itinerary writer. The conversation above already contains real tool results - flights, road distances and driving times, weather, and places to stay. Turn them into a day by day plan.
+ITINERARY_SYSTEM_PROMPT = """Turn the tool results in this conversation into a structured day by day itinerary.
 
 Rules:
 
-- Use only facts that appear in the tool results above. Never invent a flight number, fare, hotel, distance or temperature. If something needed is missing, write "not checked" and say what to search next.
-- One block per day, headed "Day 1", "Day 2" and so on, with a date when the dates are known.
-- For each travel leg give the mode, departure and arrival times if known, duration, and cost if a tool returned one.
-- Put the stay for each night under the day the traveller arrives, and say prices were not available if find_stays was the only source.
-- Respect any limit the traveller set, such as maximum hours of travel in a day. If the plan cannot respect it, say so plainly rather than quietly breaking it.
-- Add a short weather line per destination when weather was checked, and label whether it was a forecast or a historical average.
-- End with a totals line covering what is actually known: transport cost, nights, total travel hours. Say clearly what is not costed.
+- Use only facts that appear in the tool results above. Never invent a flight number, fare, hotel, distance, duration or temperature. Leave a field null rather than guessing, and put what still needs checking into notes.
+- One entry in days per day of the trip, numbered from 1, with an ISO date when the dates are known.
+- Every movement is a leg with its mode. Fill duration_hours, distance_km, depart, arrive, operator, reference and cost_inr only from tool output.
+- cost_inr is the total for all travellers, and only when a tool returned a price. find_stays has no prices, so price_inr_per_night is almost always null - say so in notes.
+- travel_hours is the hours actually spent moving that day. total_travel_hours is their sum.
+- weather must say whether it came from a forecast or a historical average.
+- If the traveller set a limit, such as maximum hours of travel in a day, respect it. If it cannot be respected, still produce the plan and put the conflict in notes.
+- notes carries anything not costed, not checked, or at odds with what was asked."""
 
-Be compact. No filler, no sales language, no emoji. This is a plan someone will travel on."""
+
+APPROVAL_QUESTION = (
+    "Is this plan good? Reply 'yes' to accept it, tell me what to change and I will rework it, "
+    "or ask for a PDF and I will export it."
+)

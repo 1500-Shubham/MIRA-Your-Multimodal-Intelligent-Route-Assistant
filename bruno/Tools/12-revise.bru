@@ -1,0 +1,31 @@
+meta {
+  name: 12 Rework goes back to chat_node
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Add more sightseeing on day 2.",
+    "thread_id": "{{hitl}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("spent one revision and paused again", function() {
+    expect(res.getBody().revisions).to.equal(1);
+    const p = res.getBody().pending_approval;
+    expect(p).to.not.be.null;
+    expect(p.revisions_left).to.equal(2);
+  });
+}

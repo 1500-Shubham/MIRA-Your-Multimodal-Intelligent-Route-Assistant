@@ -1,0 +1,41 @@
+meta {
+  name: 11 Plan pauses for approval
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Plan a 3 day trip from Chandigarh to Manali by road starting 20 December 2026 for 2 people, no more than 6 hours travel a day. Include where to stay.",
+    "thread_id": "{{hitl}}"
+  }
+}
+
+script:pre-request {
+  bru.setVar("hitl", "hitl-" + Date.now());
+}
+
+docs {
+  Run 11, 12 and 13 in order - they share the thread created here.
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("paused at the approval gate", function() {
+    const p = res.getBody().pending_approval;
+    expect(p).to.not.be.null;
+    expect(p.revisions_used).to.equal(0);
+    expect(p.revisions_left).to.equal(3);
+    expect(p.itinerary).to.not.be.null;
+    expect(p.itinerary.days.length).to.be.above(0);
+  });
+}

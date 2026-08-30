@@ -1,0 +1,36 @@
+meta {
+  name: 13 Export writes a PDF
+  type: http
+  seq: 13
+}
+
+post {
+  url: {{baseUrl}}/chat
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Looks good, export it as a PDF.",
+    "thread_id": "{{hitl}}"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  test("routed to export and wrote a file", function() {
+    expect(res.getBody().decision).to.equal("export");
+    const a = res.getBody().artifact;
+    expect(a).to.not.be.null;
+    expect(a.file).to.match(/\.pdf$/);
+    expect(a.bytes).to.be.above(500);
+  });
+
+  test("no longer paused", function() {
+    expect(res.getBody().pending_approval).to.equal(null);
+  });
+}
