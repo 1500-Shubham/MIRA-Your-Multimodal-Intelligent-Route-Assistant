@@ -1,0 +1,49 @@
+meta {
+  name: 03 Stream - the same turn, delivered as it happens
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/chat/stream
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "message": "Find me places to stay in Manali",
+    "thread_id": "{{threadId}}"
+  }
+}
+
+docs {
+  Server-sent events over the same graph run as `/chat`. The browser UI uses this so the
+  traveller sees tool activity while it happens rather than after it finishes.
+
+  Every frame is one `data:` line holding one JSON object with a `type`:
+    phase       a node started - thinking, planning or review
+    tool_start  a tool began, by the name /tools reports
+    tool_end    that tool returned
+    token       a slice of prose from chat_node only, never from a structured call
+    done        the full ChatResponse, identical to what POST /chat would have returned
+    error       the run raised; the thread stays resumable from its last checkpoint
+
+  Bruno shows the raw stream rather than parsing it. Use `/chat` for assertions on
+  structured fields and this one to watch ordering.
+}
+
+assert {
+  res.status: eq 200
+  res.headers['content-type']: contains text/event-stream
+}
+
+tests {
+  test("stream closes with a done frame", function() {
+    expect(String(res.getBody())).to.contain('"type": "done"');
+  });
+
+  test("phases are announced", function() {
+    expect(String(res.getBody())).to.contain('"type": "phase"');
+  });
+}

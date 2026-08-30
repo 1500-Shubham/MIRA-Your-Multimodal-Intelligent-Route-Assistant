@@ -1,15 +1,27 @@
 # Python
 __pycache__/
 *.py[cod]
+*.so
 *.egg-info/
 .venv/
 venv/
+build/
 
-# Env and secrets
+# Env and secrets - the examples are the only ones that travel
 .env
 .env.*
 !.env.example
+!*.env.example
 
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+.eslintcache
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
 
 # Local state and generated output
 backend/data/*.sqlite*
@@ -22,10 +34,23 @@ backend/data/artifacts/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.cache/
 htmlcov/
 .coverage
+.coverage.*
 
-# OS and editor
+# OS
 .DS_Store
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+desktop.ini
+
+# Editor - shared workspace settings travel, personal state does not
 .idea/
-.vscode/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+*.swp
+*~

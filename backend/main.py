@@ -2,6 +2,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from agents.graph.chat_graph import build_chat_graph
@@ -23,6 +24,16 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MIRA", version="0.1.0", lifespan=lifespan)
+
+# the browser UI is a separate origin in development, so it needs to be named explicitly
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o.strip() for o in settings.mira_cors_origins.split(",") if o.strip()],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(router)
 
 

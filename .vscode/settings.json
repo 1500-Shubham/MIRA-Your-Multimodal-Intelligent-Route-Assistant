@@ -1,0 +1,30 @@
+{
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/*.pyc": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true,
+    "**/.mypy_cache": true,
+    "**/.ipynb_checkpoints": true,
+    "**/.DS_Store": true,
+    "frontend/node_modules": true,
+    "frontend/dist": true,
+    "frontend/tsconfig.tsbuildinfo": true
+  },
+  "search.exclude": {
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/__pycache__": true,
+    "**/package-lock.json": true,
+    "backend/data": true
+  },
+  "files.watcherExclude": {
+    "**/node_modules/**": true,
+    "**/dist/**": true,
+    "**/__pycache__/**": true,
+    "**/.git/objects/**": true,
+    "**/backend/data/**": true
+  },
+  "python.analysis.exclude": ["**/node_modules", "**/__pycache__"],
+  "typescript.tsdk": "frontend/node_modules/typescript/lib"
+}

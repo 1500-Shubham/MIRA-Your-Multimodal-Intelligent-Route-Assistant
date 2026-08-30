@@ -38,6 +38,7 @@ That is a constrained optimisation problem, not a search problem. MIRA treats it
 | 6. Multimodal output | Gemini imagery, photo lookup, PDF booklet | In progress - PDF export live; imagery not started |
 | 7. HITL | Approval interrupt, resume-after-decision, approval route | Done - `interrupt()` after every plan, rework capped at 3, resumed through `/chat` |
 | 8. Booking handoff | Deep links and booking checklist behind approval | Not started |
+| 10. Web UI | React chat surface over the streaming endpoint - threads, HITL gate, inline PDF | In progress - chat, thread list, approval gate and PDF viewer live; itinerary map view not started |
 | 9. Trip discovery | Proactive matching of upcoming treks and trips to learned preferences | Not started |
 
 Data-source strategy for phase 3 is still open. See section 9.
@@ -206,6 +207,10 @@ backend/
   utils/            helpers.py
   notebooks/        01_basic_chat.ipynb · 02_third_party_tools.ipynb
   data/             sqlite checkpoints, fixtures, artifacts
+frontend/           Vite + React UI - see below
+  src/api/          typed client and the SSE reader
+  src/store/        zustand store; thread list in localStorage, messages from the graph
+  src/components/   Scene (r3f globe) · Sidebar · Message · ToolTrail · ApprovalGate · ItineraryCard · PdfViewer
 bruno/              API collection, one .bru per request
 docs/               this document
 .claude/skills/     mira-agent · mira-doc-sync
@@ -219,6 +224,7 @@ docs/               this document
 | --- | --- |
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
 | `POST /chat` | Runs the graph for a `thread_id`. Returns reply, turns, this turn's `tool_calls`, `itinerary`, `revisions`, `decision`, `artifact`, and `pending_approval` when the graph is parked at the gate. **If the thread is parked, the message is treated as the answer to the gate** and resumed with `Command(resume=...)` rather than starting a new turn |
+| `POST /chat/stream` | The same turn as `/chat`, delivered as server-sent events. One JSON object per `data:` line, typed `phase`, `tool_start`, `tool_end`, `token`, `done` or `error`. Only `chat_node` streams prose - every other model call is structured output. The `done` frame carries the identical `ChatResponse` body `/chat` would return |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
 | `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
 | `GET /artifacts/{filename}` | Downloads an exported PDF; paths outside the artifacts directory are refused |
@@ -279,6 +285,10 @@ backend/
   utils/            helpers.py
   notebooks/        01_basic_chat.ipynb · 02_third_party_tools.ipynb
   data/             sqlite checkpoints, fixtures, artifacts
+frontend/           Vite + React UI - see below
+  src/api/          typed client and the SSE reader
+  src/store/        zustand store; thread list in localStorage, messages from the graph
+  src/components/   Scene (r3f globe) · Sidebar · Message · ToolTrail · ApprovalGate · ItineraryCard · PdfViewer
 bruno/              API collection, one .bru per request
 docs/               this document
 .claude/skills/     mira-agent · mira-doc-sync
@@ -292,6 +302,7 @@ docs/               this document
 | --- | --- |
 | `GET /health` | Reports status, active model, provider mode, and the tracing state and project |
 | `POST /chat` | Runs the graph for a `thread_id`. Returns reply, turns, this turn's `tool_calls`, `itinerary`, `revisions`, `decision`, `artifact`, and `pending_approval` when the graph is parked at the gate. **If the thread is parked, the message is treated as the answer to the gate** and resumed with `Command(resume=...)` rather than starting a new turn |
+| `POST /chat/stream` | The same turn as `/chat`, delivered as server-sent events. One JSON object per `data:` line, typed `phase`, `tool_start`, `tool_end`, `token`, `done` or `error`. Only `chat_node` streams prose - every other model call is structured output. The `done` frame carries the identical `ChatResponse` body `/chat` would return |
 | `GET /state/{thread_id}` | Returns the conversation stored in the checkpointer for that thread |
 | `GET /tools` | Every tool the MCP servers expose, and whether it is bound to the model |
 | `GET /artifacts/{filename}` | Downloads an exported PDF; paths outside the artifacts directory are refused |
@@ -326,6 +337,11 @@ The structure is deliberately flat. New folders appear when a real file needs on
 | 2026-08-29 | Booking is a deep-link handoff, not a transaction | Real ticketing needs IATA or IRCTC B2B accreditation |
 | 2026-08-29 | Real photos for destinations, Gemini for illustration | Generated images of real landmarks are inaccurate |
 | 2026-08-29 | Raw payloads out of graph state | Full search results in TripState would blow up context |
+| 2026-08-30 | Streaming added as `/chat/stream`, `/chat` kept | The UI needs tool activity as it happens; Bruno and any non-browser client keep a plain request/response endpoint, and both share one response builder so they cannot drift |
+| 2026-08-30 | Only `chat_node` streams tokens, filtered on `langgraph_node` | Every other model call is `with_structured_output`, whose chunks are tool-call arguments rather than prose the traveller should see |
+| 2026-08-30 | UI reconciles from `/state` after every turn | The checkpoint is the record; replaying it after the stream closes means the transcript can never drift from what SQLite holds |
+| 2026-08-30 | Thread list in `localStorage`, not a new endpoint | There is no sign-in, and the id is all that is needed to replay a thread; a titles table would be state the graph does not own |
+| 2026-08-30 | Vite dev proxy for `/api`, CORS declared anyway | The browser sees one origin in development; `MIRA_CORS_ORIGINS` covers serving the built UI from somewhere else |
 | 2026-08-29 | Every agent prototyped in a notebook first | Faster iteration than restarting the API on every change |
 | 2026-08-29 | Single-line comments only, project-wide | Explanation belongs in this document, not scattered in source |
 | 2026-08-29 | Model and checkpointer declared per agent, not in `config/` | Different agents need different models, temperatures and persistence; `config/` keeps only settings and logging, which really are global |
