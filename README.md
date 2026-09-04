@@ -6,19 +6,19 @@ Full specification, architecture and current status live in [docs/PROJECT.md](do
 
 ## What it looks like
 
-![Streaming chat with checkpointed threads](docs/screenshots/01-chat.png)
+![The MIRA landing screen](docs/screenshots/01-where-to.png)
 
-Threads down the left, each checkpointed by id so history survives a restart. Weather comes back as a **historical average and says so** - MIRA never presents an average as a forecast, and never quotes a number that did not come from a tool call.
+Tell it where you are starting from, where you are going, when, and how many of you. It checks the roads, the weather and the stays before it writes anything down - and it asks for whatever is missing rather than guessing.
 
-**Live flight search** returns real fares in INR from Kiwi's MCP server, direct and one-stop side by side. It asks for dates and traveller count first, resolves cities to IATA codes before searching - the reason "Goa" cannot quietly become Genoa - and every option carries the operator's own booking link, because MIRA hands off rather than ticketing.
+![A structured plan and its exported PDF](docs/screenshots/02-itinerary-pdf.png)
 
-![A researched day-by-day plan](docs/screenshots/03-plan.png)
+The plan is **data first** - the card and the PDF are both rendered from one structured itinerary, never parsed back out of prose. That `BLR → DEL · Air India AI2802 · ₹23,102` leg is a real fare from Kiwi's MCP server, and cities are resolved to IATA codes before searching, which is why "Goa" cannot quietly become Genoa. What was not verified is stated rather than filled in: **`NOT CHECKED · price_inr_per_night is null as no accommodation was searched`**.
 
-A plan is only written once origin, destination, dates and traveller count are known. The 301.5 km / 3.5 h figure is a real OSRM road route and the hotels are real OpenStreetMap places - and because that source carries no pricing, MIRA says prices need checking directly rather than inventing a rate.
+**Every booking link lands in the one PDF.** MIRA cannot ticket, so the nearest useful thing is handing over the operators' own pages - collected into a single *"Book these yourself"* section, deduplicated so a return trip booked as one itinerary is listed once. Export it and you never have to search for those flights again.
 
-![The approval gate and the exported PDF](docs/screenshots/04-approval-pdf.png)
+![The approval gate](docs/screenshots/03-approval-pdf.png)
 
-The graph pauses on an `interrupt()` before anything financial. Accept it, ask for a change, or ask for a PDF - and the export renders inline, straight from the structured plan.
+The graph pauses on an `interrupt()` before anything financial. Accept it, ask for a change, or ask for a PDF - with the rework budget shown, and the plan itself never touched until you answer.
 
 ## Requirements
 
