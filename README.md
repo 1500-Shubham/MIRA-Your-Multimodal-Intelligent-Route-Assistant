@@ -10,9 +10,7 @@ Full specification, architecture and current status live in [docs/PROJECT.md](do
 
 Threads down the left, each checkpointed by id so history survives a restart. Weather comes back as a **historical average and says so** - MIRA never presents an average as a forecast, and never quotes a number that did not come from a tool call.
 
-![Live flight search with real fares and booking links](docs/screenshots/02-flights.png)
-
-Real fares in INR from Kiwi's MCP server, direct and one-stop side by side. It asks for dates and traveller count first, resolves cities to IATA codes before searching - the reason "Goa" cannot quietly become Genoa - and every option carries the operator's own booking link, because MIRA hands off rather than ticketing.
+**Live flight search** returns real fares in INR from Kiwi's MCP server, direct and one-stop side by side. It asks for dates and traveller count first, resolves cities to IATA codes before searching - the reason "Goa" cannot quietly become Genoa - and every option carries the operator's own booking link, because MIRA hands off rather than ticketing.
 
 ![A researched day-by-day plan](docs/screenshots/03-plan.png)
 
