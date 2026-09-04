@@ -2,7 +2,7 @@
 
 > Living document. This is the single source of truth for MIRA's scope, architecture and status. Every change to the graph, state, tools or providers updates this file in the same commit.
 
-Last updated: 2026-08-29
+Last updated: 2026-09-04
 
 ---
 
@@ -327,6 +327,10 @@ The structure is deliberately flat. New folders appear when a real file needs on
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-09-04 | A notebook is a self-contained replica of the agent, not a thin client over the package | The workflow is notebook first, then migrate into modules, and a notebook that imports `agents/` can only watch the graph run. Declaring state, prompts, helpers, tools, nodes and routers inline means any piece can be edited in place and re-run. The cost is drift, paid for by a final drift-check cell that imports the modules purely to assert prompt text, state field names and pure-helper output still match - 15 checks, and it caught a real mismatch the first time it ran |
+| 2026-09-04 | `MIRA_THINKING_BUDGET` pins the gemini-2.5 thinking budget instead of leaving it dynamic | With the budget unset, `gemini-2.5-flash` returned an empty candidate on 5 of 6 calls once tools were bound - zero output tokens, `finish_reason` STOP, no safety block, and fine with no tools at all. Any explicit budget succeeded 6/6. This is what the "intermittently empty" retry had been papering over |
+| 2026-09-04 | Prose is streamed on a `PROSE_TAG`, not on `langgraph_node` - supersedes the 2026-08-30 row below | A conditional edge runs inside its node's context, so the `PlanReadiness` classifier carried `langgraph_node == "chat_node"` and its structured output was streamed to the browser: the traveller watched `{"wants_plan": false, ...}` append itself to the reply. Only the conversational call in `_ask` now carries the tag |
+| 2026-09-04 | `text_of` keeps bare string parts, not only dict blocks | Gemini returns a mixed content list - one dict block carrying the thinking signature, then plain strings. Dropping the strings truncated a 229-character answer to 53, mid-word, everywhere `/state` and `/chat` render a reply. It runs at read time, so the fix repairs threads already in the checkpoint |
 | 2026-08-29 | Backend and AI only; frontend deferred | The API is the product surface until the agent works end to end |
 | 2026-08-29 | `backend/` and future `frontend/` as siblings | Adding a frontend later needs no restructuring |
 | 2026-08-29 | Flat structure - `agents/{graph,tools,rag}`, `api`, `config`, `utils` | An earlier deep layered tree was scaffolding for work that had not started; folders now appear only when a file needs one |

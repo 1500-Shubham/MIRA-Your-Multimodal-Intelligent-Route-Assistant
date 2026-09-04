@@ -23,9 +23,6 @@ npm-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Local state and generated output
-backend/data/*.sqlite*
-backend/data/artifacts/
 
 # Notebooks
 .ipynb_checkpoints/

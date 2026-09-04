@@ -8,7 +8,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
-from agents.graph.chat_graph import MAX_REVISIONS
+from agents.graph.chat_graph import MAX_REVISIONS, PROSE_TAG
 from agents.graph.state import ApprovalRequest, Artifact, Itinerary
 from agents.tools.export_tools import ARTIFACTS
 from agents.tools.mcp_client import EXCLUDED_TOOLS, MCP_SERVERS, list_mcp_tools
@@ -163,10 +163,9 @@ async def chat_stream(request: Request, body: ChatRequest) -> StreamingResponse:
         try:
             async for event in graph.astream_events(payload, config=config, version="v2"):
                 kind = event["event"]
-                node = (event.get("metadata") or {}).get("langgraph_node")
 
-                # only the conversational node writes prose; every other model call is structured output
-                if kind == "on_chat_model_stream" and node == "chat_node":
+                # the tag, not the node - a routing classifier runs inside chat_node and must not reach the user
+                if kind == "on_chat_model_stream" and PROSE_TAG in (event.get("tags") or []):
                     piece = text_of(event["data"]["chunk"].content)
                     if piece:
                         yield _sse("token", {"text": piece})

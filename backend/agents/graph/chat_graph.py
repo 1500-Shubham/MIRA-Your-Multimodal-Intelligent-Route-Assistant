@@ -25,9 +25,13 @@ from utils.helpers import (
     turn_used_tools,
 )
 
-llm = ChatGoogleGenerativeAI(model=settings.mira_chat_model, temperature=0.3)
+llm = ChatGoogleGenerativeAI(
+    model=settings.mira_chat_model, temperature=0.3, thinking_budget=settings.mira_thinking_budget
+)
 
 log = logging.getLogger(__name__)
+# only the conversational call carries this, so the API can stream prose without the routing classifiers
+PROSE_TAG = "mira:prose"
 EMPTY_RETRIES = 3
 MAX_REVISIONS = 3
 
@@ -75,7 +79,7 @@ async def build_chat_graph(checkpointer):
     async def _ask(model, messages: list) -> AIMessage:
         # Gemini intermittently returns an empty candidate - no text, no tool call, zero output tokens
         for attempt in range(EMPTY_RETRIES):
-            reply = await model.ainvoke(messages)
+            reply = await model.ainvoke(messages, config={"tags": [PROSE_TAG]})
             if reply.tool_calls or text_of(reply.content).strip():
                 return reply
             log.warning("empty model response, attempt %s of %s", attempt + 1, EMPTY_RETRIES)

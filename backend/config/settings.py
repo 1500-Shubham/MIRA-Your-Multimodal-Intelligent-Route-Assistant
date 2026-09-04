@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     google_api_key: str
     mira_chat_model: str
+
+    # gemini-2.5 dynamic thinking returns empty candidates with tools bound, so the budget is pinned
+    mira_thinking_budget: int
     mira_provider_mode: str
     mira_host: str
     mira_port: int

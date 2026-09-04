@@ -2,10 +2,12 @@
 
 
 # with tools bound Gemini returns a list of content blocks rather than a plain string
+# the list is mixed - a dict block carrying the thinking signature, then bare strings - so both are kept
 def text_of(content) -> str:
     if isinstance(content, str):
         return content
-    return "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return "".join(part if isinstance(part, str) else part.get("text", "")
+                   for part in content if isinstance(part, (str, dict)))
 
 
 # walks back to the last human message to see what this turn actually did

@@ -25,7 +25,11 @@ Keep it flat. Add a folder only when a real file needs it - do not pre-create st
 
 **Comments are one line.** Every comment in this repo is a single line. No block comments, no multi-line docstrings, no banner separators, no commented-out code. One `#` line where the name does not already say it. If it needs a paragraph, it belongs in `docs/PROJECT.md`.
 
-**Notebook first.** Every agent is prototyped in `backend/notebooks/` before it becomes a module. Build it there until it works, move it into `agents/`, import it back into the notebook and re-run to confirm nothing changed.
+**Notebook first.** Every agent is prototyped in `backend/notebooks/` before it becomes a module. Build it there until it works, then move it into `agents/`.
+
+**A notebook is a self-contained replica, never a thin client over the package.** State, prompts, helpers, tools, nodes and routers are all declared in the notebook itself. It must not `import` from `agents/`, `utils/` or `config/` - a notebook that imports the modules can only watch the graph, and the point of the notebook is to be able to edit any piece of it in place and re-run. Configuration still comes from `.env`, and the MCP servers under `mcp_servers/` still run as real subprocesses; those are separate processes, not imports.
+
+The trade is drift, so pay for it explicitly: the last cell is a drift check that imports the modules purely to assert the replica still matches - prompt text, state field names, and pure-helper output on the same input. Everything above it stays import-free. When the module and the notebook disagree, the module wins and the notebook gets reconciled in the same change.
 
 **One agent, one file.** An agent keeps its state, nodes and graph together in a single readable module under `agents/graph/`. Split only when the file genuinely stops being readable.
 
